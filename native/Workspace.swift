@@ -16,6 +16,7 @@ final class Workspace {
         root = selected; observedDirectories = [selected]
         return result
     }
+    func close() { root = nil; observedDirectories.removeAll() }
     private func inside(_ path: String) throws -> URL {
         guard let root else { throw failure("请先打开工作空间文件夹。") }
         let url = URL(fileURLWithPath:path).standardizedFileURL
@@ -68,7 +69,8 @@ final class Workspace {
         let info = try directory.resourceValues(forKeys:keys)
         guard info.isDirectory == true, info.isPackage != true else { throw failure("无法展开该文件夹。") }
         let urls = try FileManager.default.contentsOfDirectory(at:directory,includingPropertiesForKeys:Array(keys),options:[.skipsHiddenFiles])
-        let entries: [(URL,Bool)] = urls.compactMap { url in
+        let entries: [(URL,Bool)] = urls.compactMap { entry in
+            let url = entry.standardizedFileURL
             guard let item = try? url.resourceValues(forKeys:keys), item.isSymbolicLink != true, item.isPackage != true else { return nil }
             if item.isDirectory == true { return (url,true) }
             if item.isRegularFile == true, Self.extensions.contains(url.pathExtension.lowercased()) { return (url,false) }

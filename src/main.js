@@ -1,7 +1,9 @@
 import { createWritingSettings, defaultWritingSettings } from './writing-settings.js';
-import { typewriterPlugin } from './typewriter.js';
+import { typewriterPlugin, sourceTypewriter } from './typewriter.js';
 import { Crepe } from '@milkdown/crepe';
 import { parserCtx, serializerCtx, editorViewCtx, remarkCtx, remarkStringifyOptionsCtx } from '@milkdown/kit/core';
+import { sourceLineRange } from './source-scroll.js';
+import { sourceHeadings, revealSourceHeading } from './outline.js';
 import { createFileTree } from './file-tree.js';
 import { createWorkspaceSearch } from './workspace-search.js';
 import { imageURL, imageMarkdown } from './images.js';
@@ -22,7 +24,7 @@ import './style.css';
 (async () => {
 const $ = id => document.getElementById(id);
 const api = window.desktop;
-const fileTree = createFileTree($('files'), { list: path => api.listFolder(path), open: path => action('open', path), report: text => { $('status').textContent = text; } });
+const fileTree = createFileTree($('files'), { list: path => api.listFolder(path), saveExpanded: (root, paths) => api.saveWorkspaceExpansion(root, paths), open: path => action('open', path), report: text => { $('status').textContent = text; } });
 const workspaceSearch = createWorkspaceSearch({ panel: $('workspace-search'), query: $('workspace-query'), matchCase: $('workspace-case'), run: $('workspace-run'), close: $('workspace-close'), summary: $('workspace-summary'), results: $('workspace-results') }, { search: (query, matchCase) => api.searchWorkspace(query, matchCase), open: row => action('openSearch', row) });
 const protection = document.createElement('div');
 protection.id = 'protection'; protection.setAttribute('role', 'status');
@@ -82,9 +84,11 @@ const settings = createWritingSettings({
   write: value => api ? api.savePreferences(value) : Promise.resolve(value),
   apply: applyWritingSettings, report: text => { $('settings-status').textContent = text; $('status').textContent = text; }
 });
+const updateSourceCaret = sourceTypewriter($('source'), document.querySelector('main'),
+  () => sourceMode && !loading && !composing && document.body.classList.contains('typewriter'));
 function applyWritingSettings(value) {
   document.body.classList.toggle('dark', value.theme === 'dark' || (value.theme === 'system' && systemTheme.matches));
-  document.body.classList.toggle('typewriter', value.typewriter && !sourceMode);
+  document.body.classList.toggle('typewriter', value.typewriter);
   const fonts = { system: "-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif", serif: "'Songti SC', Georgia, serif", mono: 'ui-monospace, Menlo, monospace' };
   const style = document.documentElement.style;
   style.setProperty('--writing-font', fonts[value.fontFamily]);
@@ -95,7 +99,8 @@ function applyWritingSettings(value) {
     const field = $('pref-' + key);
     if (key === 'typewriter') field.checked = value[key]; else field.value = value[key];
   }
-  $('typewriter-toggle').setAttribute('aria-pressed', String(value.typewriter && !sourceMode));
+  $('typewriter-toggle').setAttribute('aria-pressed', String(value.typewriter));
+  updateSourceCaret();
   const view = editorView(); view.dispatch(view.state.tr.setMeta('addToHistory', false));
 }
 systemTheme.addEventListener('change', () => applyWritingSettings(settings.value));
@@ -125,15 +130,33 @@ function refresh(syncDraft = true) {
     });
   } catch (error) { $('status').textContent = `恢复副本更新失败：${error.message || error}`; }
   $('count').textContent = `${raw.replace(/\s/g, '').length} 字符 · ${raw.split('\n').length} 行`;
+  renderOutline();
+}
+function renderOutline() {
+  if (loading) return;
+  const source = $('source'), view = editorView();
+  let headings = [];
+  if (sourceMode) {
+    headings = crepe.editor.action(ctx => sourceHeadings(source.value, text => ctx.get(remarkCtx).parse(text)));
+  } else {
+    view.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'heading') headings.push({ level: node.attrs.level, title: node.textContent, from: pos + 1 });
+    });
+  }
   $('outline').replaceChildren();
-  let fenced = false, index = 0;
-  for (const line of raw.slice(frontMatterPrefix(raw).length).split('\n')) {
-    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
-    const match = !fenced && /^(#{1,6})\s+(.+)$/.exec(line);
-    if (!match) continue;
-    const n = index++, button = document.createElement('button');
-    button.textContent = match[2]; button.style.paddingLeft = `${12 + (match[1].length - 1) * 12}px`;
-    button.onclick = () => { if (!sourceMode) document.querySelectorAll('.milkdown h1,.milkdown h2,.milkdown h3,.milkdown h4,.milkdown h5,.milkdown h6')[n]?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  for (const heading of headings) {
+    const button = document.createElement('button');
+    button.textContent = heading.title || '无标题';
+    button.style.paddingLeft = `${12 + (heading.level - 1) * 12}px`;
+    button.onclick = () => {
+      if (composing || busy || loading) return;
+      if (sourceMode) {
+        revealSourceHeading(source, heading.from, heading.to);
+      } else {
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, heading.from)).scrollIntoView().setMeta('addToHistory', false));
+        view.focus();
+      }
+    };
     $('outline').append(button);
   }
 }
@@ -151,9 +174,10 @@ function checkProtection() {
 function showMode() {
   $('source').hidden = !sourceMode; $('editor').hidden = sourceMode;
   $('mode').textContent = sourceMode ? '排版' : '源码';
-  document.body.classList.toggle('typewriter', settings.value.typewriter && !sourceMode);
-  $('typewriter-toggle').setAttribute('aria-pressed', String(settings.value.typewriter && !sourceMode));
+  document.body.classList.toggle('typewriter', settings.value.typewriter);
+  $('typewriter-toggle').setAttribute('aria-pressed', String(settings.value.typewriter));
   syncSearch();
+  renderOutline();
 }
 async function load(doc) {
   if (!doc) return;
@@ -204,7 +228,7 @@ async function action(kind, file) {
   if ($('preferences').open && !['preferences', 'closePreferences', 'resetPreferences'].includes(kind)) return;
   if (importing) { $('status').textContent = '图片正在导入，请稍后再操作'; return; }
   if (busy) return;
-  if (composing && ['source', 'new', 'open', 'save', 'saveAs', 'pdf', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind)) {
+  if (composing && ['source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind)) {
     $('status').textContent = '请先完成当前输入法候选字，再执行操作'; return;
   }
   busy = true;
@@ -230,7 +254,6 @@ async function action(kind, file) {
     }
     else if (kind === 'theme') await settings.change({ theme: document.body.classList.contains('dark') ? 'light' : 'dark' });
     else if (kind === 'typewriter') {
-      if (sourceMode) { $('status').textContent = '打字机模式用于排版编辑，请先切换到排版'; return; }
       if (await settings.change({ typewriter: !settings.value.typewriter })) {
         focusEditor(); $('status').textContent = settings.value.typewriter ? '打字机模式已开启' : '打字机模式已关闭';
       }
@@ -251,6 +274,15 @@ async function action(kind, file) {
     else if (kind === 'findNext' || kind === 'findPrevious') navigateSearch(kind === 'findNext' ? 1 : -1);
     else if (kind === 'replaceOne' || kind === 'replaceAll') replaceSearch(kind === 'replaceAll');
     else if (!api) $('status').textContent = '请通过桌面应用使用文件功能';
+    else if (kind === 'goToLine') {
+      const text = raw.replace(/\r\n?/g, '\n');
+      const line = await api.goToLine(text.split('\n').length);
+      if (line == null) return;
+      const range = sourceLineRange(text, line);
+      if (!sourceMode) { $('source').value = raw; sourceMode = true; showMode(); }
+      revealSourceHeading($('source'), range.from, range.to);
+      $('status').textContent = `已定位到源码第 ${line} 行`;
+    }
     else if (kind === 'createDocument' || kind === 'createFolder') {
       const created = await api[kind]();
       if (!created) return;
@@ -308,31 +340,41 @@ async function action(kind, file) {
       });
     } else if (kind === 'folder') {
       const folder = await api.folder();
-      if (folder) {
-        workspacePath = folder.path; fileTree.set(folder); workspaceSearch.setRoot(folder.path);
-        $('folder-name').textContent = folder.name; $('folder-name').title = folder.path;
-        $('folder-tools').hidden = false;
-        $('status').textContent = '工作空间已打开，展开文件夹查看文档';
-      }
+      if (folder) { showWorkspace(folder); $('status').textContent = '工作空间已打开，展开文件夹查看文档'; }
+    } else if (kind === 'closeWorkspace') {
+      await api.closeWorkspace();
+      workspacePath = undefined; fileTree.clear(); workspaceSearch.setRoot(undefined); workspaceSearch.close();
+      $('folder-tools').hidden = true; $('close-workspace').hidden = true;
+      $('folder-name').textContent = ''; $('folder-name').title = '';
+      $('status').textContent = '工作空间已关闭';
     } else if (kind === 'refreshFolder') await fileTree.refresh();
     else if (kind === 'revealFile') await fileTree.reveal();
-    else if (kind === 'pdf') {
-      if (frontMatterPrefix(raw)) { $('status').textContent = '含 YAML 元数据的 PDF 导出暂未支持，请先保存为 Markdown'; return; }
-      if (sourceMode && !(await toggleSource())) { $('status').textContent = '源码保护文档暂不支持排版 PDF 导出'; return; }
+    else if (kind === 'pdf' || kind === 'print') {
+      const output = kind === 'print' ? '打印' : 'PDF 导出';
+      if (frontMatterPrefix(raw)) { $('status').textContent = `含 YAML 元数据的${output}暂未支持，请先保存为 Markdown`; return; }
+      if (sourceMode && !(await toggleSource())) { $('status').textContent = `源码保护文档暂不支持排版${output}`; return; }
       const focused = document.body.classList.contains('focus');
       if (focused) document.body.classList.toggle('focus');
       document.body.classList.add('exporting');
-      try { $('status').textContent = await api.pdf() ? 'PDF 已导出' : '已取消导出'; }
+      try {
+        if (kind === 'print') $('status').textContent = await api.print() ? '打印操作已完成' : '已取消打印';
+        else $('status').textContent = await api.pdf() ? 'PDF 已导出' : '已取消导出';
+      }
       finally { document.body.classList.remove('exporting'); if (focused) document.body.classList.toggle('focus'); }
     }
   } catch (error) { $('status').textContent = error.message; }
   finally { busy = false; if (pendingFilesChange) void checkFiles(); }
 }
+function showWorkspace(folder) {
+  workspacePath = folder.path; fileTree.set(folder); workspaceSearch.setRoot(folder.path);
+  $('folder-name').textContent = folder.name; $('folder-name').title = folder.path;
+  $('folder-tools').hidden = false; $('close-workspace').hidden = false;
+}
 function editorView() { return crepe.editor.action(ctx => ctx.get(editorViewCtx)); }
 function focusEditor() { if (sourceMode) $('source').focus(); else editorView().focus(); }
 function searchState() {
   if (!sourceMode) return searchKey.getState(editorView().state);
-  const matches = $('findbar').hidden ? [] : textMatches($('source').value, $('query').value, $('match-case').checked);
+  const matches = $('findbar').hidden ? [] : textMatches($('source').value, $('query').value, $('match-case').checked, $('whole-word').checked);
   sourceSearchIndex = Math.max(0, Math.min(sourceSearchIndex, matches.length - 1));
   return { matches, index: sourceSearchIndex };
 }
@@ -346,7 +388,7 @@ function renderSearch() {
 function syncSearch() {
   sourceSearchIndex = 0;
   const view = editorView();
-  view.dispatch(view.state.tr.setMeta(searchKey, { query: sourceMode || $('findbar').hidden ? '' : $('query').value, caseSensitive: $('match-case').checked, index: 0 }).setMeta('addToHistory', false));
+  view.dispatch(view.state.tr.setMeta(searchKey, { query: sourceMode || $('findbar').hidden ? '' : $('query').value, caseSensitive: $('match-case').checked, wholeWord: $('whole-word').checked, index: 0 }).setMeta('addToHistory', false));
   renderSearch();
 }
 function selectSearchMatch(focus) {
@@ -388,7 +430,7 @@ function replaceSearch(all) {
   } else {
     const view = editorView(), tr = replaceDocumentMatches(view.state, selected, replacement);
     if (!validFrontMatter(tr.doc)) { $('status').textContent = frontMatterError; return; }
-    const remaining = documentMatches(tr.doc, $('query').value, $('match-case').checked);
+    const remaining = documentMatches(tr.doc, $('query').value, $('match-case').checked, $('whole-word').checked);
     const next = all ? 0 : Math.max(0, remaining.findIndex(match => match.from >= end));
     view.dispatch(closeHistory(tr).setMeta(searchKey, { index: next }));
     view.dispatch(closeHistory(view.state.tr).setMeta('addToHistory', false));
@@ -400,7 +442,7 @@ function replaceSearch(all) {
 document.querySelectorAll('[data-action]').forEach(button => button.onclick = () => action(button.dataset.action));
 $('query').oninput = () => { if (!composing) { syncSearch(); selectSearchMatch(false); } };
 $('query').addEventListener('compositionend', () => { syncSearch(); selectSearchMatch(false); });
-$('match-case').onchange = () => { syncSearch(); selectSearchMatch(false); };
+$('whole-word').onchange = $('match-case').onchange = () => { syncSearch(); selectSearchMatch(false); };
 $('findbar').onkeydown = event => {
   if (event.isComposing || composing) return;
   if (event.key === 'Escape') { event.preventDefault(); action('closeFind'); }
@@ -427,6 +469,16 @@ async function checkFiles() {
 api?.onFilesChanged(() => { workspaceSearch.changed(); pendingFilesChange = true; void checkFiles(); });
 document.addEventListener('compositionend', () => { if (pendingFilesChange) void checkFiles(); });
 refresh();
-await api?.ready();
+if (api) {
+  busy = true;
+  try {
+    const folder = await api.restoreWorkspace();
+    if (folder) { showWorkspace(folder); $('status').textContent = '已恢复上次工作空间'; }
+  } catch (error) {
+    $('status').textContent = '上次工作空间无法打开，可重新选择文件夹：' + error.message;
+  } finally { busy = false; }
+}
+const startup = await api?.ready();
+if (startup?.warning) $('status').textContent = startup.warning;
 
 })().catch(error => { document.getElementById("status").textContent = "编辑器加载失败：" + error.message; });

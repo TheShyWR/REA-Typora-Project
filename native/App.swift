@@ -7,8 +7,10 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
     let store = DocumentStore()
     let images = ImageAssets()
     var current: URL? { store.current }
+    private var pendingPrint: (id: Int, destination: URL?, temporary: URL)?
     var dirty = false
     var ready = false
+    var starting = true
     var pending: URL?
     let workspace = Workspace()
     let watcher = FileWatcher()
@@ -24,13 +26,15 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
       window.desktop = {
         new: () => invoke('new'), open: file => invoke('open', file || null), openRecent: path => invoke('openRecent',path),
         save: (text, saveAs, images) => invoke('save',text,!!saveAs,images || {sources:[],issue:''}), folder: () => invoke('folder'),
+        saveWorkspaceExpansion: (root, paths) => invoke('saveWorkspaceExpansion',root,paths),
+        restoreWorkspace: () => invoke('restoreWorkspace'), closeWorkspace: () => invoke('closeWorkspace'),
         listFolder: path => invoke('listFolder', path),
         createDocument: () => invoke('createDocument'), createFolder: () => invoke('createFolder'),
         searchWorkspace: (query, matchCase) => invoke('searchWorkspace',query,matchCase), openSearch: path => invoke('openSearch',path),
         preferences: () => invoke('preferences'), savePreferences: value => invoke('savePreferences',value),
-        fileState: () => invoke('fileState'), reload: path => invoke('reload', path), rename: () => invoke('rename'),
+        goToLine: count => invoke('goToLine',count), fileState: () => invoke('fileState'), reload: path => invoke('reload', path), rename: () => invoke('rename'),
         onFilesChanged: callback => window.__nativeFilesChanged = callback,
-        dirty: (value, text) => invoke('dirty',value,text), pdf: () => invoke('pdf'),
+        dirty: (value, text) => invoke('dirty',value,text), pdf: () => invoke('pdf'), print: () => invoke('print'),
         pickImage: () => invoke('pickImage'), importImages: (images, token) => invoke('importImages', images, token),
         ready: () => invoke('ready'), onAction: callback => window.__nativeAction = callback,
         onDocument: callback => window.__nativeDocument = callback
@@ -84,7 +88,7 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
             }
         }
         section("REA Markdown", [("关于 REA Markdown","about",""),("写作设置…","preferences",","),("退出 REA Markdown","quit","q")])
-        section("文件", [("新建","new","n"),("打开…","open","o"),("保存","save","s"),("另存为…","saveAs",""),("打开文件夹…","folder",""),("在工作空间新建文档…","createDocument",""),("在工作空间新建文件夹…","createFolder",""),("刷新目录","refreshFolder",""),("定位当前文件","revealFile",""),("重命名当前文件…","rename",""),("插入图片…","image",""),("插入 YAML 元数据","frontMatter",""),("导出 PDF…","pdf","")])
+        section("文件", [("新建","new","n"),("打开…","open","o"),("保存","save","s"),("另存为…","saveAs",""),("打开文件夹…","folder",""),("关闭工作空间","closeWorkspace",""),("在工作空间新建文档…","createDocument",""),("在工作空间新建文件夹…","createFolder",""),("刷新目录","refreshFolder",""),("定位当前文件","revealFile",""),("重命名当前文件…","rename",""),("插入图片…","image",""),("插入 YAML 元数据","frontMatter",""),("导出 PDF…","pdf",""),("打印…","print","p")])
         let recentItem = NSMenuItem(title:"最近打开",action:nil,keyEquivalent:""); recentItem.submenu = recentMenu
         menu.items.first(where:{ $0.submenu?.title == "文件" })?.submenu?.insertItem(recentItem,at:2)
         refreshRecentMenu()
@@ -92,7 +96,7 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         for (title, selector, key) in [("撤销","undo:","z"),("重做","redo:","Z"),("剪切","cut:","x"),("复制","copy:","c"),("粘贴","paste:","v"),("全选","selectAll:","a")] {
             editMenu.addItem(withTitle:title, action:Selector(selector), keyEquivalent:key)
         }
-        section("视图",[("源码模式","source","/"),("查找","find","f"),("查找下一个","findNext","g"),("查找上一个","findPrevious","G"),("查找与替换","replace",""),("搜索工作空间…","workspaceSearch","F"),("专注模式","focus",""),("打字机模式","typewriter",""),("切换主题","theme","")])
+        section("视图",[("源码模式","source","/"),("跳转到行…","goToLine","l"),("查找","find","f"),("查找下一个","findNext","g"),("查找上一个","findPrevious","G"),("查找与替换","replace",""),("搜索工作空间…","workspaceSearch","F"),("专注模式","focus",""),("打字机模式","typewriter",""),("切换主题","theme","")])
         NSApp.mainMenu = menu
     }
     func refreshRecentMenu() {
@@ -110,6 +114,7 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         }
     }
     func remember(_ url: URL, replacing old: URL? = nil) {
+        UserDefaults.standard.set(url.path,forKey:"lastDocumentPath")
         do { try recent.record(url,replacing:old); recentWarning = nil; refreshRecentMenu() }
         catch { recentWarning = "文档操作已完成，但最近记录保存失败：" + error.localizedDescription }
     }
@@ -191,7 +196,7 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         catch { show(error); return false }
     }
     func openExternal(_ url: URL) {
-        if !ready { pending = url; return }
+        if !ready || starting { pending = url; return }
         guard mayDiscard() else { return }
         do { web.evaluateJavaScript("window.__nativeDocument(\(json(try document(url))))"); window.makeKeyAndOrderFront(nil) }
         catch { show(error) }
@@ -199,6 +204,19 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
     func application(_ sender: NSApplication, openFiles filenames: [String]) {
         if let file = filenames.first { openExternal(URL(fileURLWithPath: file)) }
         sender.reply(toOpenOrPrint: .success)
+    }
+    @objc private func printFinished(_ operation: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
+        guard let job = pendingPrint else { return }
+        pendingPrint = nil
+        guard let destination = job.destination else { reply(job.id,success); return }
+        defer { try? FileManager.default.removeItem(at:job.temporary) }
+        guard success else { reply(job.id,error:"PDF 分页生成失败。"); return }
+        do {
+            let data = try Data(contentsOf:job.temporary)
+            guard !data.isEmpty else { reply(job.id,error:"PDF 未生成。"); return }
+            try data.write(to:destination,options:.atomic)
+            reply(job.id,true)
+        } catch { reply(job.id,error:error.localizedDescription) }
     }
     func show(_ error: Error) { let alert = NSAlert(error:error); alert.runModal() }
     func windowShouldClose(_ sender: NSWindow) -> Bool { mayClose() }
@@ -209,7 +227,24 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         guard let body = message.body as? [String:Any], let id = body["id"] as? Int, let method = body["method"] as? String, let args = body["args"] as? [Any] else { return }
         do {
             switch method {
-            case "ready": ready = true; reply(id); restoreDrafts(); if let url = pending { pending = nil; openExternal(url) }
+            case "ready":
+                guard !ready else { reply(id); return }
+                ready = true
+                restoreDrafts()
+                starting = false
+                if let url = pending {
+                    pending = nil; openExternal(url)
+                } else if !dirty, current == nil,
+                          let path = UserDefaults.standard.string(forKey:"lastDocumentPath"),
+                          path.hasPrefix("/"), path.rangeOfCharacter(from:.controlCharacters) == nil {
+                    do {
+                        let restored = try document(URL(fileURLWithPath:path))
+                        web.evaluateJavaScript("window.__nativeDocument(\(json(restored)))")
+                    } catch {
+                        reply(id,["warning":"上次文档无法打开，可使用“打开”重新选择：" + error.localizedDescription]); return
+                    }
+                }
+                reply(id)
             case "preferences": reply(id,preferences.load())
             case "savePreferences":
                 guard let value = args.first as? [String:Any] else { reply(id,error:"缺少写作设置"); return }
@@ -220,7 +255,7 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
                 if dirty { try store.checkpoint(text) } else { try store.clearRecovery() }
                 reply(id)
             case "new":
-                guard mayDiscard() else { reply(id); return }; try store.new(); recentWarning = nil; images.setDocument(nil); updateWatches(); dirty = false; window.isDocumentEdited = false; window.title = "未命名.md"; reply(id,payload(""))
+                guard mayDiscard() else { reply(id); return }; try store.new(); UserDefaults.standard.removeObject(forKey:"lastDocumentPath"); recentWarning = nil; images.setDocument(nil); updateWatches(); dirty = false; window.isDocumentEdited = false; window.title = "未命名.md"; reply(id,payload(""))
             case "openRecent":
                 guard let path = args.first as? String, recent.contains(path) else { reply(id,error:"该文档已不在最近记录中。"); return }
                 guard mayDiscard() else { reply(id); return }
@@ -267,10 +302,35 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
                 let panel = NSOpenPanel(); panel.allowedFileTypes = ["png","jpg","jpeg","gif","webp"]; panel.allowsMultipleSelection = false
                 guard panel.runModal() == .OK, let url = panel.url else { reply(id); return }
                 reply(id,try images.importImage(url))
+            case "saveWorkspaceExpansion":
+                guard args.count == 2, let root = args[0] as? String,
+                      let paths = args[1] as? [String], root == workspace.root?.path else { reply(id); return }
+                let prefix = root == "/" ? "/" : root + "/"
+                guard paths.allSatisfy({ $0.hasPrefix(prefix) && URL(fileURLWithPath:$0).standardizedFileURL.path == $0 }) else {
+                    reply(id,error:"目录展开记录包含无效路径。"); return
+                }
+                UserDefaults.standard.set(["root":root,"paths":paths],forKey:"workspaceExpansion")
+                reply(id,true)
+            case "restoreWorkspace":
+                guard let path = UserDefaults.standard.string(forKey:"lastWorkspacePath"),
+                      path.hasPrefix("/"), path.rangeOfCharacter(from:.controlCharacters) == nil else { reply(id); return }
+                var result = try workspace.select(URL(fileURLWithPath:path))
+                if let saved = UserDefaults.standard.dictionary(forKey:"workspaceExpansion"),
+                   saved["root"] as? String == workspace.root?.path, let paths = saved["paths"] as? [String] {
+                    result["expanded"] = paths
+                }
+                updateWatches(); reply(id,result)
+            case "closeWorkspace":
+                UserDefaults.standard.removeObject(forKey:"lastWorkspacePath")
+                UserDefaults.standard.removeObject(forKey:"workspaceExpansion")
+                workspace.close(); updateWatches(force:true); reply(id,true)
             case "folder":
                 let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false
                 guard panel.runModal() == .OK, let url = panel.url else { reply(id); return }
-                let result = try workspace.select(url); updateWatches(); reply(id,result)
+                let result = try workspace.select(url)
+                UserDefaults.standard.set(workspace.root!.path,forKey:"lastWorkspacePath")
+                UserDefaults.standard.removeObject(forKey:"workspaceExpansion")
+                updateWatches(); reply(id,result)
             case "createDocument", "createFolder":
                 guard let root = workspace.root else { reply(id,error:"请先打开工作空间文件夹。"); return }
                 let directory = method == "createFolder"
@@ -305,6 +365,20 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
                         DispatchQueue.main.async { self.reply(id,error:error.localizedDescription) }
                     }
                 }
+            case "goToLine":
+                guard let count = args.first as? Int, count > 0 else { reply(id,error:"无法读取文档行数。"); return }
+                let panel = NSAlert(); panel.messageText = "跳转到行"
+                panel.informativeText = "请输入 1–\(count) 之间的源码行号。"
+                let input = NSTextField(string:"1"); input.frame = NSRect(x:0,y:0,width:260,height:24)
+                panel.accessoryView = input; panel.addButton(withTitle:"跳转"); panel.addButton(withTitle:"取消")
+                panel.window.initialFirstResponder = input
+                guard panel.runModal() == .alertFirstButtonReturn else { reply(id); return }
+                let value = input.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
+                guard !value.isEmpty, value.allSatisfy({ $0 >= "0" && $0 <= "9" }),
+                      let line = Int(value), (1...count).contains(line) else {
+                    reply(id,error:"请输入 1–\(count) 之间的整数行号。"); return
+                }
+                reply(id,line)
             case "fileState":
                 reply(id,["path":current?.path ?? "", "state":store.externalState()])
             case "reload":
@@ -324,12 +398,33 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
                 remember(renamed,replacing:current)
                 images.setDocument(renamed); updateWatches(force:true); window.title = renamed.lastPathComponent
                 reply(id,payload(store.savedText))
-            case "pdf":
-                let panel = NSSavePanel(); panel.allowedFileTypes = ["pdf"]; panel.nameFieldStringValue = "document.pdf"
-                guard panel.runModal() == .OK, let url = panel.url else { reply(id,false); return }
-                web.createPDF(configuration: WKPDFConfiguration()) { result in
-                    do { try result.get().write(to:url); self.reply(id,true) } catch { self.reply(id,error:error.localizedDescription) }
+            case "pdf", "print":
+                guard pendingPrint == nil else { reply(id,error:"已有打印操作正在进行。"); return }
+                let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+                info.horizontalPagination = .fit
+                info.verticalPagination = .automatic
+                info.isVerticallyCentered = false
+                let title = current?.deletingPathExtension().lastPathComponent ?? "未命名"
+                var destination: URL?
+                if method == "pdf" {
+                    let panel = NSSavePanel(); panel.allowedFileTypes = ["pdf"]; panel.nameFieldStringValue = title + ".pdf"
+                    guard panel.runModal() == .OK, let url = panel.url else { reply(id,false); return }
+                    destination = url
                 }
+                // Render to a unique temporary file before replacing any existing PDF.
+                let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+                if destination != nil {
+                    info.jobDisposition = .save
+                    info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = temporary
+                }
+                let operation = web.printOperation(with:info)
+                // WebKit can supply a zero-sized printing view, yielding blank PDF pages.
+                operation.view?.frame = web.bounds
+                operation.jobTitle = title
+                operation.showsPrintPanel = destination == nil
+                operation.canSpawnSeparateThread = true
+                pendingPrint = (id,destination,temporary)
+                operation.runModal(for:window,delegate:self,didRun:#selector(printFinished(_:success:contextInfo:)),contextInfo:nil)
             default: reply(id,error:"未知操作")
             }
         } catch { reply(id,error:error.localizedDescription) }

@@ -1,4 +1,4 @@
-export function createFileTree(container, { list, open, report }) {
+export function createFileTree(container, { list, open, report, saveExpanded }) {
   let root, active, epoch = 0, refreshRequest = 0;
   const snapshots = new Map();
   const expanded = new Set();
@@ -6,6 +6,14 @@ export function createFileTree(container, { list, open, report }) {
     const p = document.createElement('p'); p.className = 'muted'; p.textContent = text;
     element.replaceChildren(p);
   };
+  function setExpanded(path, value) {
+    if (expanded.has(path) === value) return;
+    if (value) expanded.add(path); else expanded.delete(path);
+    const generation = epoch;
+    Promise.resolve(saveExpanded?.(root.path, [...expanded])).catch(error => {
+      if (epoch === generation) report('目录展开状态保存失败：' + error.message);
+    });
+  }
   function highlight() {
     for (const button of container.querySelectorAll('button[data-path]')) {
       const selected = button.dataset.path === active;
@@ -47,8 +55,8 @@ export function createFileTree(container, { list, open, report }) {
       };
       details.ontoggle = () => {
         if (epoch !== generation || !details.isConnected) return;
-        if (details.open) { expanded.add(entry.path); void details.load(); }
-        else expanded.delete(entry.path);
+        if (details.open) { setExpanded(entry.path, true); void details.load(); }
+        else setExpanded(entry.path, false);
       };
       details.open = expanded.has(entry.path);
       if (details.open) void details.load();
@@ -65,7 +73,7 @@ export function createFileTree(container, { list, open, report }) {
       path += '/' + part;
       const details = [...container.querySelectorAll('details')].find(item => item.dataset.path === path);
       if (!details) break;
-      expanded.add(path); details.open = true; await details.load();
+      setExpanded(path, true); details.open = true; await details.load();
       if (generation !== epoch || active !== requested) return;
     }
     const button = [...container.querySelectorAll('button[data-path]')].find(item => item.dataset.path === active);
@@ -73,7 +81,13 @@ export function createFileTree(container, { list, open, report }) {
     else report('当前文件未出现在目录中，请刷新或检查文件是否已移动');
   }
   return {
-    set(folder) { root = folder; expanded.clear(); snapshots.clear(); render(folder, container, ++epoch); },
+    set(folder) {
+      root = folder; expanded.clear(); snapshots.clear();
+      const prefix = folder.path === '/' ? '/' : folder.path + '/';
+      for (const path of folder.expanded || []) if (typeof path === 'string' && path.startsWith(prefix)) expanded.add(path);
+      render(folder, container, ++epoch);
+    },
+    clear() { root = undefined; expanded.clear(); snapshots.clear(); ++epoch; message(container, '打开文件夹，开始整理你的文字。'); },
     setActive(path) { active = path; highlight(); },
     reveal,
     async refresh(silent = false) {

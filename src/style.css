@@ -53,6 +53,7 @@
 .milkdown .ProseMirror h1 { font-size: 2em; }
 #source { font-size: var(--writing-size); line-height: var(--writing-line-height); }
 .typewriter .milkdown .ProseMirror { padding-top: max(65px, var(--typewriter-space, 40vh)); padding-bottom: max(120px, var(--typewriter-space, 40vh)); }
+.typewriter #source { padding-block: var(--typewriter-space, 40vh); padding-block: max(0px, calc(var(--typewriter-space, 40vh) - 0.5lh)); }
 #typewriter-toggle[aria-pressed="true"] { background: #dfe7d9; }
 .dark #typewriter-toggle[aria-pressed="true"] { background: #394036; }
 #preferences { width: min(520px, 90vw); max-height: 85vh; overflow: auto; padding: 24px; border: 1px solid #b5b9ae; border-radius: 12px; background: #faf9f6; color: #30342f; box-shadow: 0 16px 60px #0003; }
@@ -76,3 +77,22 @@
 .dark .milkdown .ProseMirror pre[data-rea-frontmatter]::before { color: #b3bda9; }
 
 .workspace-create { display: flex; flex-wrap: wrap; margin-bottom: 6px; font-size: 11px; }
+
+@media print {
+  :root, body.dark, .dark .milkdown { background: white; color: black; }
+  .milkdown .ProseMirror, .exporting.typewriter .milkdown .ProseMirror { padding: 0; min-height: 0; }
+  .milkdown .ProseMirror :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; }
+  .milkdown .ProseMirror img { max-width: 100%; break-inside: avoid; }
+}
+
+@media print {
+  .milkdown .milkdown-table-block :is(.handle, .drag-preview, .column-resize-handle),
+  .milkdown .milkdown-table-block .selectedCell::after { display: none; }
+  .milkdown .milkdown-table-block table { width: 100%; table-layout: fixed; overflow: visible; }
+  .milkdown .milkdown-table-block tr { break-inside: avoid; }
+  .milkdown .milkdown-table-block :is(th, td) {
+    padding: 3pt 5pt;
+    border: 0.5pt solid #888;
+    overflow-wrap: anywhere;
+  }
+}

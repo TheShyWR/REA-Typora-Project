@@ -1,3 +1,4 @@
+import { sourceLineCenter } from './source-scroll.js';
 import { Plugin } from '@milkdown/kit/prose/state';
 
 export function centerCaret(view, container, enabled) {
@@ -41,4 +42,27 @@ export function typewriterPlugin(container, enabled) {
       };
     }
   });
+}
+
+export function sourceTypewriter(source, container, enabled) {
+  let frame, dragging = false;
+  function update() {
+    cancelAnimationFrame(frame);
+    if (!enabled() || document.activeElement !== source) return;
+    frame = requestAnimationFrame(() => {
+      if (!enabled() || document.activeElement !== source || dragging || source.selectionStart !== source.selectionEnd) return;
+      const bounds = container.getBoundingClientRect(), rect = source.getBoundingClientRect();
+      const find = container.querySelector('#findbar');
+      const top = Math.max(rect.top, find.hidden ? bounds.top : find.getBoundingClientRect().bottom);
+      const bottom = Math.min(rect.bottom, bounds.bottom);
+      if (top < bottom) source.scrollTop = sourceLineCenter(source, source.selectionEnd) - ((top + bottom) / 2 - rect.top);
+    });
+  }
+  source.addEventListener('pointerdown', () => { dragging = true; });
+  const release = () => { if (dragging) { dragging = false; update(); } };
+  window.addEventListener('pointerup', release);
+  window.addEventListener('pointercancel', release);
+  for (const event of ['focus', 'input', 'keyup', 'compositionend', 'selectionchange']) source.addEventListener(event, update);
+  new ResizeObserver(update).observe(source);
+  return update;
 }
