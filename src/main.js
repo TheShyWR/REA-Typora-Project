@@ -1,3 +1,7 @@
+import { createSelectionMap } from './mode-selection.js';
+import { runFormatting } from './formatting.js';
+import { Slice, Fragment } from '@milkdown/kit/prose/model';
+import { inlineMarkers } from './inline-markers.js';
 import { createWritingSettings, defaultWritingSettings } from './writing-settings.js';
 import { typewriterPlugin, sourceTypewriter } from './typewriter.js';
 import { Crepe } from '@milkdown/crepe';
@@ -75,6 +79,7 @@ crepe.editor.use(frontMatterRemark).use(frontMatterNode);
 crepe.editor.use($prose(() => frontMatterGuard(message => { $('status').textContent = message; })));
 crepe.editor.use($prose(() => searchPlugin(renderSearch)));
 crepe.editor.use($prose(() => typewriterPlugin(document.querySelector('main'), () => !loading && !sourceMode && !composing && document.body.classList.contains('typewriter') && !document.body.classList.contains('exporting'))));
+crepe.editor.use($prose(inlineMarkers));
 await crepe.create();
 editorRaw = raw;
 loading = false;
@@ -194,22 +199,47 @@ async function load(doc) {
   showMode(); loading = false; refresh();
   $('status').textContent = (raw !== saved ? '已恢复未保存内容，请检查后保存' : (protectedSource ? '已载入 · 源码保护' : '已载入')) + (doc.recentWarning ? '；' + doc.recentWarning : '');
 }
+function selectionMap() {
+  return crepe.editor.action(ctx => createSelectionMap(raw, ctx.get(remarkCtx).parse(raw), ctx.get(editorViewCtx).state.doc));
+}
 async function toggleSource() {
+  const source = $('source'), view = editorView();
+  let selection;
   if (sourceMode) {
     if (raw !== editorRaw && checkProtection()) {
       $('status').textContent = '已保留源码模式，详见上方保护提示';
-      $('source').focus(); return false;
+      source.focus(); return false;
     }
+    const backward = source.selectionDirection === 'backward';
+    const anchor = backward ? source.selectionEnd : source.selectionStart;
+    const head = backward ? source.selectionStart : source.selectionEnd;
     if (raw !== editorRaw) {
       loading = true;
-      try { crepe.editor.action(replaceAll(raw)); editorRaw = raw; }
-      finally { loading = false; }
+      try {
+        const parsed = crepe.editor.action(ctx => ctx.get(parserCtx)(raw));
+        view.dispatch(closeHistory(view.state.tr.replaceWith(0, view.state.doc.content.size, parsed.content)));
+        view.dispatch(closeHistory(view.state.tr).setMeta('addToHistory', false));
+        editorRaw = raw;
+      } finally { loading = false; }
     }
-  } else $('source').value = raw;
+    selection = selectionMap()?.toRichSelection(anchor, head);
+  } else {
+    selection = selectionMap()?.toSourceSelection(view.state.selection);
+    if (source.value !== raw) source.value = raw;
+  }
   sourceMode = !sourceMode;
   showMode();
-  if (sourceMode) $('source').focus();
-  else crepe.editor.action(ctx => ctx.get(editorViewCtx).focus());
+  if (sourceMode) {
+    source.focus();
+    if (selection) {
+      revealSourceHeading(source, Math.min(selection.anchor, selection.head), Math.max(selection.anchor, selection.head));
+      source.setSelectionRange(Math.min(selection.anchor, selection.head), Math.max(selection.anchor, selection.head), selection.anchor > selection.head ? 'backward' : 'forward');
+    }
+  } else {
+    if (selection) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, selection.anchor, selection.head)).scrollIntoView().setMeta('addToHistory', false));
+    view.focus();
+  }
+  if (!selection) $('status').textContent = '已切换模式；此文档的精确光标映射暂不可用';
   return true;
 }
 function sourceText() {
@@ -228,7 +258,7 @@ async function action(kind, file) {
   if ($('preferences').open && !['preferences', 'closePreferences', 'resetPreferences'].includes(kind)) return;
   if (importing) { $('status').textContent = '图片正在导入，请稍后再操作'; return; }
   if (busy) return;
-  if (composing && ['source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind)) {
+  if (composing && (kind.startsWith('format') || ['copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
     $('status').textContent = '请先完成当前输入法候选字，再执行操作'; return;
   }
   busy = true;
@@ -273,6 +303,41 @@ async function action(kind, file) {
     else if (kind === 'closeFind') { $('findbar').hidden = true; syncSearch(); focusEditor(); }
     else if (kind === 'findNext' || kind === 'findPrevious') navigateSearch(kind === 'findNext' ? 1 : -1);
     else if (kind === 'replaceOne' || kind === 'replaceAll') replaceSearch(kind === 'replaceAll');
+    else if (kind.startsWith('format')) {
+      if (sourceMode) { $('status').textContent = '请切换到排版模式使用格式命令'; return; }
+      if (!runFormatting(editorView(), kind)) $('status').textContent = '当前选区不适用此格式操作';
+    }
+    else if (kind === 'copyMarkdown') {
+      const view = editorView(), source = $('source');
+      if (sourceMode) await api.copyMarkdown(source.value.slice(source.selectionStart, source.selectionEnd));
+      else {
+        if (view.state.selection.empty) { $('status').textContent = '请先选择要复制的文字'; return; }
+        const slice = view.state.selection.content();
+        const doc = view.state.schema.topNodeType.createAndFill(null, slice.content);
+        if (!doc) throw new Error('当前选区无法转换为 Markdown');
+        await api.copyMarkdown(crepe.editor.action(ctx => ctx.get(serializerCtx)(doc)));
+      }
+      $('status').textContent = '已复制 Markdown';
+    }
+    else if (kind === 'pastePlain') {
+      const text = await api.plainText();
+      if (text == null) { $('status').textContent = '剪贴板中没有文本'; return; }
+      if (sourceMode) {
+        $('source').focus();
+        if (!document.execCommand('insertText', false, text.replace(/\r\n?/g, '\n'))) throw new Error('纯文本粘贴未执行，请在源码编辑区重试');
+      } else {
+        const view = editorView(), normalized = text.replace(/\r\n?/g, '\n');
+        let tr = view.state.tr;
+        if (tr.selection.$from.parent.type.spec.code) tr.insertText(normalized);
+        else {
+          const nodes = normalized.split('\n').map(line => view.state.schema.nodes.paragraph.create(null, line ? view.state.schema.text(line) : null));
+          tr.replaceSelection(new Slice(Fragment.from(nodes), 1, 1));
+        }
+        view.dispatch(closeHistory(tr).scrollIntoView());
+        view.dispatch(closeHistory(view.state.tr).setMeta('addToHistory', false));
+        view.focus();
+      }
+    }
     else if (!api) $('status').textContent = '请通过桌面应用使用文件功能';
     else if (kind === 'goToLine') {
       const text = raw.replace(/\r\n?/g, '\n');

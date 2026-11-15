@@ -96,3 +96,7 @@
     overflow-wrap: anywhere;
   }
 }
+
+.rea-inline-marker { color: #808679; font: .85em ui-monospace, Menlo, monospace; user-select: none; pointer-events: none; }
+.exporting .rea-inline-marker { display: none; }
+@media print { .rea-inline-marker { display: none; } }

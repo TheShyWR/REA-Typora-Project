@@ -1,0 +1,98 @@
+import { decodeString } from 'micromark-util-decode-string';
+
+// Pair source-positioned AST blocks with actual editor blocks. Unsupported
+// structures return null rather than locating repeated text by a global search.
+export function createSelectionMap(markdown, ast, doc) {
+  const blocks = [], rich = [], pairs = [];
+  function collect(node) {
+    if (['paragraph', 'heading', 'tableCell', 'code', 'yaml'].includes(node.type)) blocks.push(node);
+    else node.children?.forEach(collect);
+  }
+  collect(ast);
+  doc.descendants((node, pos) => {
+    if (!node.isTextblock) return;
+    let text = '';
+    node.forEach(child => { text += child.isText ? child.text : child.type.name === 'hardbreak' ? '\n' : '\ufffc'; });
+    rich.push({ pos, text });
+    return false;
+  });
+  if (!markdown && !blocks.length && rich.length === 1 && !rich[0].text) {
+    blocks.push({ type: 'paragraph', children: [], position: { start: { offset: 0 } } });
+  }
+  if (blocks.length !== rich.length) return null;
+  function append(output, value, from, to) {
+    for (let i = 0; i < value.length; i++) output.push({ value: value[i], from: from + Math.min(i, to - from - 1), to });
+  }
+  function inline(node, output) {
+    const from = node.position?.start.offset, to = node.position?.end.offset;
+    if (!Number.isInteger(from) || !Number.isInteger(to)) return false;
+    const raw = markdown.slice(from, to);
+    if (node.type === 'text') {
+      const expression = /\\[!-/:-@[-`{-~]|&(?:#(?:\d{1,7}|x[\da-f]{1,6})|[\da-z]{1,31});|[\s\S]/gi;
+      for (const match of raw.matchAll(expression)) append(output, decodeString(match[0]), from + match.index, from + match.index + match[0].length);
+      return true;
+    }
+    if (node.type === 'inlineCode') {
+      const fence = raw.match(/^`+/)?.[0];
+      if (!fence) return false;
+      let value = raw.slice(fence.length, -fence.length).replace(/\n/g, ' '), start = from + fence.length;
+      if (/^ .* $/.test(value) && /[^ ]/.test(value)) { value = value.slice(1, -1); start++; }
+      if (value !== node.value) return false;
+      for (let i = 0; i < value.length; i++) append(output, value[i], start + i, start + i + 1);
+      return true;
+    }
+    if (['break', 'image', 'imageReference'].includes(node.type)) {
+      append(output, node.type === 'break' ? '\n' : '\ufffc', from, to); return true;
+    }
+    if (!['strong', 'emphasis', 'delete', 'link', 'linkReference'].includes(node.type)) return false;
+    return node.children.every(child => inline(child, output));
+  }
+  for (let index = 0; index < blocks.length; index++) {
+    const block = blocks[index], target = rich[index], output = [];
+    let emptyOffset = block.position.start.offset;
+    if (block.children) {
+      if (!block.children.every(child => inline(child, output))) return null;
+    } else {
+      const raw = markdown.slice(block.position.start.offset, block.position.end.offset);
+      const lines = raw.split('\n');
+      let lineIndex = /^(?: {0,3})(?:`{3,}|~{3,}|---)/.test(lines[0]) ? 1 : 0;
+      let cursor = block.position.start.offset + lines.slice(0, lineIndex).reduce((n, line) => n + line.length + 1, 0);
+      emptyOffset = cursor;
+      for (const [i, value] of (block.value || '').split('\n').entries()) {
+        if (lineIndex >= lines.length) return null;
+        const sourceLine = lines[lineIndex++], offset = sourceLine.indexOf(value);
+        if (offset < 0) return null;
+        if (i) append(output, '\n', cursor - 1, cursor);
+        for (let j = 0; j < value.length; j++) append(output, value[j], cursor + offset + j, cursor + offset + j + 1);
+        cursor += sourceLine.length + 1;
+      }
+    }
+    if (output.map(char => char.value).join('') !== target.text) return null;
+    if (!output.length) pairs.push({ source: emptyOffset, rich: target.pos + 1 });
+    output.forEach((char, i) => {
+      pairs.push({ source: char.from, rich: target.pos + 1 + i });
+      pairs.push({ source: char.to, rich: target.pos + 2 + i });
+    });
+  }
+  if (!pairs.length) return null;
+  function translate(position, key, destination, bias = 1) {
+    const exact = pairs.filter(pair => pair[key] === position);
+    if (exact.length) return (bias < 0 ? exact[0] : exact.at(-1))[destination];
+    let best = pairs[0];
+    for (const pair of pairs) {
+      const distance = Math.abs(pair[key] - position), previous = Math.abs(best[key] - position);
+      if (distance < previous || (distance === previous && (bias < 0 ? pair[key] < best[key] : pair[key] > best[key]))) best = pair;
+    }
+    return best[destination];
+  }
+  function selection(anchor, head, convert) {
+    if (anchor === head) { const pos = convert(anchor); return { anchor: pos, head: pos }; }
+    return { anchor: convert(anchor, anchor < head ? 1 : -1), head: convert(head, head > anchor ? -1 : 1) };
+  }
+  return {
+    toSource: (position, bias = 1) => translate(position, 'rich', 'source', bias),
+    toRich: (offset, bias = 1) => translate(offset, 'source', 'rich', bias),
+    toSourceSelection(value) { return selection(value.anchor, value.head, this.toSource); },
+    toRichSelection(anchor, head) { return selection(anchor, head, this.toRich); }
+  };
+}

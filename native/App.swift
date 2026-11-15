@@ -35,6 +35,7 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         goToLine: count => invoke('goToLine',count), fileState: () => invoke('fileState'), reload: path => invoke('reload', path), rename: () => invoke('rename'),
         onFilesChanged: callback => window.__nativeFilesChanged = callback,
         dirty: (value, text) => invoke('dirty',value,text), pdf: () => invoke('pdf'), print: () => invoke('print'),
+        copyMarkdown: text => invoke('copyMarkdown',text), plainText: () => invoke('plainText'),
         pickImage: () => invoke('pickImage'), importImages: (images, token) => invoke('importImages', images, token),
         ready: () => invoke('ready'), onAction: callback => window.__nativeAction = callback,
         onDocument: callback => window.__nativeDocument = callback
@@ -63,7 +64,7 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        let allowed = Bundle.main.resourceURL!.appendingPathComponent("web").path + "/"
+        let allowed = Bundle.main.resourceURL!.appendingPathComponent("web").standardizedFileURL.path + "/"
         guard let url = action.request.url, url.isFileURL, url.standardizedFileURL.path.hasPrefix(allowed) else { decisionHandler(.cancel); return }
         decisionHandler(.allow)
     }
@@ -97,6 +98,24 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
             editMenu.addItem(withTitle:title, action:Selector(selector), keyEquivalent:key)
         }
         section("视图",[("源码模式","source","/"),("跳转到行…","goToLine","l"),("查找","find","f"),("查找下一个","findNext","g"),("查找上一个","findPrevious","G"),("查找与替换","replace",""),("搜索工作空间…","workspaceSearch","F"),("专注模式","focus",""),("打字机模式","typewriter",""),("切换主题","theme","")])
+        for (title, action, key) in [("复制为 Markdown","copyMarkdown",""),("粘贴为纯文本","pastePlain","V")] {
+            let item = NSMenuItem(title:title,action:#selector(menuAction(_:)),keyEquivalent:key)
+            item.representedObject = action; item.target = self; editMenu.addItem(item)
+        }
+        section("格式", [
+            ("正文","formatParagraph","0"),
+            ("一级标题","formatHeading1","1"),("二级标题","formatHeading2","2"),("三级标题","formatHeading3","3"),
+            ("四级标题","formatHeading4","4"),("五级标题","formatHeading5","5"),("六级标题","formatHeading6","6"),
+            ("加粗","formatBold","b"),("斜体","formatItalic","i"),("删除线","formatStrike","x"),("行内代码","formatInlineCode","e"),
+            ("无序列表","formatBulletList","8"),("有序列表","formatOrderedList","7"),("任务列表","formatTaskList",""),
+            ("引用","formatQuote",""),("代码块","formatCodeBlock",""),
+            ("增加缩进","formatIndent","]"),("减少缩进","formatOutdent","[")
+        ])
+        if let formatMenu = menu.items.first(where:{ $0.submenu?.title == "格式" })?.submenu {
+            for item in formatMenu.items where ["formatStrike","formatBulletList","formatOrderedList"].contains(item.representedObject as? String ?? "") {
+                item.keyEquivalentModifierMask = [.command,.option]
+            }
+        }
         NSApp.mainMenu = menu
     }
     func refreshRecentMenu() {
@@ -245,6 +264,12 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
                     }
                 }
                 reply(id)
+            case "copyMarkdown":
+                guard let text = args.first as? String else { reply(id,error:"缺少复制内容。"); return }
+                NSPasteboard.general.clearContents()
+                guard NSPasteboard.general.setString(text,forType:.string) else { reply(id,error:"无法写入剪贴板。"); return }
+                reply(id,true)
+            case "plainText": reply(id,NSPasteboard.general.string(forType:.string) as Any? ?? NSNull())
             case "preferences": reply(id,preferences.load())
             case "savePreferences":
                 guard let value = args.first as? [String:Any] else { reply(id,error:"缺少写作设置"); return }
