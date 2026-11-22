@@ -100,3 +100,19 @@
 .rea-inline-marker { color: #808679; font: .85em ui-monospace, Menlo, monospace; user-select: none; pointer-events: none; }
 .exporting .rea-inline-marker { display: none; }
 @media print { .rea-inline-marker { display: none; } }
+
+/* Extension previews remain outside the editable document model. */
+.rea-toc { display: block; font-size: inherit; border-left: 2px solid #bbb; padding: 12px 20px; margin: 12px 0 24px; }
+.rea-toc button { display: block; background: none; border: 0; color: inherit; text-align: left; cursor: pointer; line-height: 1.8; }
+.rea-diagram svg { max-width: 100%; height: auto; }
+.ProseMirror dl[data-type="footnote_definition"] { border-top: 1px solid #ccc; margin-top: 24px; }
+.ProseMirror sup[data-type="footnote_reference"] { color: #3678b0; cursor: pointer; }
+@media print { .rea-toc-marker { display: none !important; } }
+
+.exporting pre[data-rea-frontmatter], .exporting .rea-toc-marker { display: none !important; }
+@media print { pre[data-rea-frontmatter] { display: none !important; } .milkdown-code-block:has(.preview-panel) .cm-editor, .milkdown-code-block .tools, .preview-label, .preview-divider { display: none !important; } }
+
+.exporting .rea-rendered-block { display: none !important; }
+@media print { .rea-rendered-block { display: none !important; } .rea-diagram, .rea-math { break-inside: avoid; } }
+
+.rea-rendered-block .preview-panel, .rea-rendered-block .preview-toggle-button { display: none !important; }

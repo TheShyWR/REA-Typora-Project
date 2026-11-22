@@ -1,6 +1,23 @@
+import { addRowAfter, addColumnAfter, deleteRow, deleteColumn } from '@milkdown/kit/prose/tables';
 import { setBlockType, toggleMark, wrapIn, lift } from '@milkdown/kit/prose/commands';
 import { wrapInList, sinkListItem, liftListItem } from '@milkdown/kit/prose/schema-list';
 import { closeHistory } from '@milkdown/kit/prose/history';
+
+function alignTableColumn(alignment) {
+  return (state, dispatch) => {
+    const { $from } = state.selection;
+    let depth = $from.depth;
+    while (depth > 0 && $from.node(depth).type.name !== 'table') depth--;
+    if (!depth) return false;
+    const table = $from.node(depth), column = $from.index(depth + 1), tr = state.tr;
+    table.forEach((row, rowOffset) => {
+      row.forEach((cell, cellOffset, index) => {
+        if (index === column) tr.setNodeMarkup($from.start(depth) + rowOffset + 1 + cellOffset, undefined, { ...cell.attrs, alignment });
+      });
+    });
+    dispatch?.(tr); return true;
+  };
+}
 
 function listRange(selection, itemType) {
   return selection.$from.blockRange(selection.$to, node => node.firstChild?.type === itemType);
@@ -67,6 +84,13 @@ export function formattingCommand(kind, schema) {
   const heading = /^formatHeading([1-6])$/.exec(kind);
   if (heading) return setBlockType(nodes.heading, { level: Number(heading[1]) });
   const commands = {
+    formatTableRow: () => addRowAfter,
+    formatTableColumn: () => addColumnAfter,
+    formatTableDeleteRow: () => deleteRow,
+    formatTableDeleteColumn: () => deleteColumn,
+    formatTableLeft: () => alignTableColumn('left'),
+    formatTableCenter: () => alignTableColumn('center'),
+    formatTableRight: () => alignTableColumn('right'),
     formatBold: () => toggleMark(marks.strong),
     formatItalic: () => toggleMark(marks.emphasis),
     formatStrike: () => toggleMark(marks.strike_through),

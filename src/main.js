@@ -1,3 +1,5 @@
+import { extensionPlugin, tocTextHandler, insertExtension } from './extensions.js';
+import { extensionPreviews, waitForDiagrams } from './diagram-preview.js';
 import { createSelectionMap } from './mode-selection.js';
 import { runFormatting } from './formatting.js';
 import { Slice, Fragment } from '@milkdown/kit/prose/model';
@@ -16,7 +18,7 @@ import { importImageFiles } from './image-import.js';
 import { imageSchema } from '@milkdown/kit/preset/commonmark';
 import { focusDecorations } from './focus.js';
 import { markdownProtection } from './safety.js';
-import { frontMatterNode, frontMatterRemark, frontMatterGuard, frontMatterPrefix, validFrontMatter, frontMatterError } from './front-matter.js';
+import { frontMatterNode, frontMatterRemark, frontMatterGuard, validFrontMatter, frontMatterError } from './front-matter.js';
 import { textMatches, documentMatches, replaceTextMatches, replaceDocumentMatches, searchKey, searchPlugin } from './search.js';
 import { closeHistory } from '@milkdown/kit/prose/history';
 import { Plugin, TextSelection } from '@milkdown/kit/prose/state';
@@ -40,8 +42,8 @@ let currentPath, workspacePath, pendingFilesChange = false, checkingFiles = fals
 document.addEventListener('compositionstart', () => { composing = true; }, true);
 document.addEventListener('compositionend', () => { composing = false; }, true);
 let name = '未命名.md', raw = '# 开始写作\n\n让想法在这里生长。输入 **Markdown**，即时看到排版。\n\n## 一个安静的写作空间\n\n- 使用顶部按钮打开和保存文件\n- 输入 `/` 插入标题、表格或代码块\n- 在源码与排版视图之间自由切换\n\n> 好的文字，始于一个简单的念头。\n\n## 今天的计划\n\n- [ ] 记录灵感\n- [ ] 写下第一段\n- [ ] 整理成篇\n', saved = raw, sourceMode = false, loading = true, busy = false;
-const crepe = new Crepe({ root: '#editor', defaultValue: raw, features: { [Crepe.Feature.Latex]: true, [Crepe.Feature.ImageBlock]: false } });
-crepe.editor.config(ctx => ctx.update(remarkStringifyOptionsCtx, options => ({ ...options, bullet: '-', listItemIndent: 'one' })));
+const crepe = new Crepe({ root: '#editor', defaultValue: raw, featureConfigs: { [Crepe.Feature.CodeMirror]: { renderPreview: () => null } }, features: { [Crepe.Feature.Latex]: true, [Crepe.Feature.ImageBlock]: false } });
+crepe.editor.config(ctx => ctx.update(remarkStringifyOptionsCtx, options => ({ ...options, bullet: '-', listItemIndent: 'one', handlers: { ...options.handlers, text: tocTextHandler } })));
 crepe.editor.config(ctx => ctx.update(uploadConfig.key, options => ({ ...options, uploader: async (files, schema) => {
   if (busy || importing || composing) { $('status').textContent = '请完成当前操作后再插入图片'; return []; }
   importing = true;
@@ -80,6 +82,7 @@ crepe.editor.use($prose(() => frontMatterGuard(message => { $('status').textCont
 crepe.editor.use($prose(() => searchPlugin(renderSearch)));
 crepe.editor.use($prose(() => typewriterPlugin(document.querySelector('main'), () => !loading && !sourceMode && !composing && document.body.classList.contains('typewriter') && !document.body.classList.contains('exporting'))));
 crepe.editor.use($prose(inlineMarkers));
+crepe.editor.use($prose(extensionPlugin)).use($prose(extensionPreviews));
 await crepe.create();
 editorRaw = raw;
 loading = false;
@@ -169,7 +172,7 @@ function checkProtection() {
   const reason = markdownProtection(raw, text => crepe.editor.action(ctx => {
     const parsed = ctx.get(parserCtx)(text);
     return parsed ? ctx.get(serializerCtx)(parsed) : null;
-  }));
+  }), { footnotes: true });
   protection.hidden = !reason;
   protection.textContent = reason === '当前排版引擎会改写的语法或格式'
     ? '源码保护：排版转换会改写源格式。为保留原文，当前使用源码模式，仍可编辑和保存。这不一定代表语法不受支持。'
@@ -258,7 +261,7 @@ async function action(kind, file) {
   if ($('preferences').open && !['preferences', 'closePreferences', 'resetPreferences'].includes(kind)) return;
   if (importing) { $('status').textContent = '图片正在导入，请稍后再操作'; return; }
   if (busy) return;
-  if (composing && (kind.startsWith('format') || ['copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
+  if (composing && (kind.startsWith('extension') || kind.startsWith('format') || ['copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
     $('status').textContent = '请先完成当前输入法候选字，再执行操作'; return;
   }
   busy = true;
@@ -303,6 +306,10 @@ async function action(kind, file) {
     else if (kind === 'closeFind') { $('findbar').hidden = true; syncSearch(); focusEditor(); }
     else if (kind === 'findNext' || kind === 'findPrevious') navigateSearch(kind === 'findNext' ? 1 : -1);
     else if (kind === 'replaceOne' || kind === 'replaceAll') replaceSearch(kind === 'replaceAll');
+    else if (kind.startsWith('extension')) {
+      if (sourceMode) { $('status').textContent = '请切换到排版模式插入扩展语法'; return; }
+      if (!insertExtension(editorView(), kind)) $('status').textContent = '当前选区不适用此操作';
+    }
     else if (kind.startsWith('format')) {
       if (sourceMode) { $('status').textContent = '请切换到排版模式使用格式命令'; return; }
       if (!runFormatting(editorView(), kind)) $('status').textContent = '当前选区不适用此格式操作';
@@ -416,9 +423,9 @@ async function action(kind, file) {
     else if (kind === 'revealFile') await fileTree.reveal();
     else if (kind === 'pdf' || kind === 'print') {
       const output = kind === 'print' ? '打印' : 'PDF 导出';
-      if (frontMatterPrefix(raw)) { $('status').textContent = `含 YAML 元数据的${output}暂未支持，请先保存为 Markdown`; return; }
       if (sourceMode && !(await toggleSource())) { $('status').textContent = `源码保护文档暂不支持排版${output}`; return; }
       const focused = document.body.classList.contains('focus');
+      await waitForDiagrams();
       if (focused) document.body.classList.toggle('focus');
       document.body.classList.add('exporting');
       try {

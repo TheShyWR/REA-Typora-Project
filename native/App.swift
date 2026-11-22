@@ -89,6 +89,7 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
             }
         }
         section("REA Markdown", [("关于 REA Markdown","about",""),("写作设置…","preferences",","),("退出 REA Markdown","quit","q")])
+        section("扩展", [("插入脚注","extensionFootnote",""),("插入正文目录","extensionTOC",""),("插入行内公式","extensionMath",""),("插入公式块","extensionMathBlock",""),("插入 Mermaid 图表","extensionDiagram",""),("表格：在后面插入行","formatTableRow",""),("表格：在后面插入列","formatTableColumn",""),("表格：删除当前行","formatTableDeleteRow",""),("表格：删除当前列","formatTableDeleteColumn",""),("表格：左对齐","formatTableLeft",""),("表格：居中","formatTableCenter",""),("表格：右对齐","formatTableRight","")])
         section("文件", [("新建","new","n"),("打开…","open","o"),("保存","save","s"),("另存为…","saveAs",""),("打开文件夹…","folder",""),("关闭工作空间","closeWorkspace",""),("在工作空间新建文档…","createDocument",""),("在工作空间新建文件夹…","createFolder",""),("刷新目录","refreshFolder",""),("定位当前文件","revealFile",""),("重命名当前文件…","rename",""),("插入图片…","image",""),("插入 YAML 元数据","frontMatter",""),("导出 PDF…","pdf",""),("打印…","print","p")])
         let recentItem = NSMenuItem(title:"最近打开",action:nil,keyEquivalent:""); recentItem.submenu = recentMenu
         menu.items.first(where:{ $0.submenu?.title == "文件" })?.submenu?.insertItem(recentItem,at:2)

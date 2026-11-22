@@ -1,0 +1,98 @@
+import { defaultHandlers } from 'mdast-util-to-markdown';
+import { Plugin, TextSelection } from '@milkdown/kit/prose/state';
+import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
+import { closeHistory } from '@milkdown/kit/prose/history';
+
+export function tocTextHandler(node, parent, state, info) {
+  if (parent?.type === 'paragraph' && parent.children.length === 1 && /^\[toc\]$/i.test(node.value)) return node.value;
+  return defaultHandlers.text(node, parent, state, info);
+}
+
+export function documentHeadings(doc) {
+  const headings = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name === 'heading') headings.push({ title: node.textContent, level: node.attrs.level, pos });
+    if (node.type.name === 'footnote_definition') return false;
+  });
+  return headings;
+}
+
+export function extensionPlugin() {
+  return new Plugin({ props: {
+    decorations(state) {
+      const headings = documentHeadings(state.doc), decorations = [];
+      state.doc.descendants((node, pos) => {
+        if (node.type.name !== 'paragraph' || !/^\[toc\]$/i.test(node.textContent) || node.childCount !== 1 || !node.firstChild.isText) return;
+        decorations.push(Decoration.widget(pos + node.nodeSize, view => {
+          const nav = document.createElement('nav'); nav.className = 'rea-toc'; nav.setAttribute('aria-label', '正文目录');
+          if (!headings.length) nav.textContent = '添加标题后，目录将在这里显示。';
+          for (const heading of headings) {
+            const link = document.createElement('button'); link.textContent = heading.title || '无标题';
+            link.style.paddingLeft = `${(heading.level - 1) * 16}px`;
+            link.onclick = () => {
+              if (view.composing) return;
+              view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, heading.pos + 1)).scrollIntoView().setMeta('addToHistory', false)); view.focus();
+            };
+            nav.append(link);
+          }
+          return nav;
+        }, { side: 1 }));
+        decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'rea-toc-marker' }));
+      });
+      return DecorationSet.create(state.doc, decorations);
+    },
+    handleClickOn(view, pos, node, nodePos, event, direct) {
+      if (!direct || node.type.name !== 'footnote_reference' || view.composing) return false;
+      let target;
+      view.state.doc.descendants((child, at) => {
+        if (child.type.name === 'footnote_definition' && child.attrs.label.toLowerCase() === node.attrs.label.toLowerCase()) target = at + 2;
+      });
+      if (target == null) return false;
+      view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(target))).scrollIntoView().setMeta('addToHistory', false)); view.focus(); return true;
+    },
+    handleDOMEvents: { click(view, event) {
+      const anchor = event.target.closest?.('a[href^="#"]');
+      if (!anchor || view.composing) return false;
+      event.preventDefault();
+      let id; try { id = decodeURIComponent(anchor.getAttribute('href').slice(1)); } catch { return true; }
+      const target = [...view.dom.querySelectorAll('h1,h2,h3,h4,h5,h6')].find(el => el.id === id);
+      if (target) { const pos = view.posAtDOM(target, 0); view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(pos))).scrollIntoView().setMeta('addToHistory', false)); view.focus(); }
+      return true;
+    } }
+  } });
+}
+
+export function insertExtension(view, kind) {
+  if (view.composing) return false;
+  const { state } = view, { schema, selection } = state;
+  if (selection.$from.parent.type.name === 'front_matter') return false;
+  let tr = state.tr;
+  if (kind === 'extensionFootnote') {
+    const labels = new Set(); state.doc.descendants(n => { if (n.attrs.label) labels.add(n.attrs.label); });
+    let number = 1; while (labels.has(String(number))) number++;
+    const label = String(number);
+    if (!selection.$from.parent.inlineContent) return false;
+    tr.replaceSelectionWith(schema.nodes.footnote_reference.create({ label }));
+    const at = tr.doc.content.size;
+    tr.insert(at, schema.nodes.footnote_definition.create({ label }, schema.nodes.paragraph.create(null, schema.text('脚注内容'))));
+    tr.setSelection(TextSelection.create(tr.doc, at + 2, at + 6));
+  } else if (kind === 'extensionMath') {
+    if (!selection.$from.parent.inlineContent) return false;
+    tr.replaceSelectionWith(schema.nodes.math_inline.create({ value: state.doc.textBetween(selection.from, selection.to) || 'x^2' }));
+  } else {
+    const values = {
+      extensionTOC: ['paragraph', null, '[TOC]'],
+      extensionMathBlock: ['code_block', { language: 'LaTeX' }, 'E = mc^2'],
+      extensionDiagram: ['code_block', { language: 'mermaid' }, 'graph TD\n    A[开始] --> B[完成]'],
+    };
+    const entry = values[kind]; if (!entry) return false;
+    tr.replaceSelectionWith(schema.nodes[entry[0]].create(entry[1], schema.text(entry[2])));
+    if (entry[0] === 'code_block') {
+      const after = tr.selection.$from.after(1);
+      tr.insert(after, schema.nodes.paragraph.create());
+      tr.setSelection(TextSelection.create(tr.doc, after + 1));
+    }
+  }
+  view.dispatch(closeHistory(tr).scrollIntoView());
+  view.dispatch(closeHistory(view.state.tr).setMeta('addToHistory', false)); view.focus(); return true;
+}

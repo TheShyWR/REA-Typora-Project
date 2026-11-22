@@ -5,7 +5,7 @@ import { decodeString } from 'micromark-util-decode-string';
 export function createSelectionMap(markdown, ast, doc) {
   const blocks = [], rich = [], pairs = [];
   function collect(node) {
-    if (['paragraph', 'heading', 'tableCell', 'code', 'yaml'].includes(node.type)) blocks.push(node);
+    if (['paragraph', 'heading', 'tableCell', 'code', 'yaml', 'math'].includes(node.type)) blocks.push(node);
     else node.children?.forEach(collect);
   }
   collect(ast);
@@ -18,6 +18,10 @@ export function createSelectionMap(markdown, ast, doc) {
   });
   if (!markdown && !blocks.length && rich.length === 1 && !rich[0].text) {
     blocks.push({ type: 'paragraph', children: [], position: { start: { offset: 0 } } });
+  }
+  // Milkdown adds a cursor paragraph after a terminal table/code block.
+  if (rich.length === blocks.length + 1 && doc.lastChild?.type.name === 'paragraph' && !doc.lastChild.content.size && !rich.at(-1).text) {
+    blocks.push({ type: 'paragraph', children: [], position: { start: { offset: markdown.length } } });
   }
   if (blocks.length !== rich.length) return null;
   function append(output, value, from, to) {
@@ -41,7 +45,7 @@ export function createSelectionMap(markdown, ast, doc) {
       for (let i = 0; i < value.length; i++) append(output, value[i], start + i, start + i + 1);
       return true;
     }
-    if (['break', 'image', 'imageReference'].includes(node.type)) {
+    if (['break', 'image', 'imageReference', 'footnoteReference', 'inlineMath'].includes(node.type)) {
       append(output, node.type === 'break' ? '\n' : '\ufffc', from, to); return true;
     }
     if (!['strong', 'emphasis', 'delete', 'link', 'linkReference'].includes(node.type)) return false;
@@ -55,7 +59,7 @@ export function createSelectionMap(markdown, ast, doc) {
     } else {
       const raw = markdown.slice(block.position.start.offset, block.position.end.offset);
       const lines = raw.split('\n');
-      let lineIndex = /^(?: {0,3})(?:`{3,}|~{3,}|---)/.test(lines[0]) ? 1 : 0;
+      let lineIndex = /^(?: {0,3})(?:`{3,}|~{3,}|---|\$\$)/.test(lines[0]) ? 1 : 0;
       let cursor = block.position.start.offset + lines.slice(0, lineIndex).reduce((n, line) => n + line.length + 1, 0);
       emptyOffset = cursor;
       for (const [i, value] of (block.value || '').split('\n').entries()) {
