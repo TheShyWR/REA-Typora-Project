@@ -1,3 +1,4 @@
+import { parseSizedImage } from './image-size.js';
 // Use the editor's Markdown AST; code examples and ordinary links are not images.
 export function imageTransferPlan(text, parse) {
   try {
@@ -7,7 +8,8 @@ export function imageTransferPlan(text, parse) {
       if (node.type === 'definition' && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
       if (node.type === 'image') sources.add(node.url);
       if (node.type === 'imageReference') references.push(node.identifier);
-      if (node.type === 'html' && /<(?:img|picture|source)\b/i.test(node.value)) issue = 'HTML 图片暂不支持自动复制，请手动处理，或取消“同时复制本地相对图片”。';
+      if (node.type === 'html' && parseSizedImage(node.value)) sources.add(parseSizedImage(node.value).src);
+      else if (node.type === 'html' && /<(?:img|picture|source)\b/i.test(node.value)) issue = 'HTML 图片暂不支持自动复制，请手动处理，或取消“同时复制本地相对图片”。';
       for (const child of node.children || []) visit(child);
     }
     visit(tree);

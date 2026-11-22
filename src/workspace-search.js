@@ -11,7 +11,7 @@ export function createWorkspaceSearch(ui, { search, open }) {
     const version = revision, path = root;
     pending = true; ui.run.disabled = true; ui.summary.textContent = '正在搜索已保存文件…';
     try {
-      const result = await search(ui.query.value, ui.matchCase.checked);
+      const result = await search(ui.query.value, ui.matchCase.checked, ui.wholeWord?.checked || false);
       if (version !== revision || root !== path || result.root !== path) return;
       ui.summary.textContent = `磁盘快照 · ${result.rows.length} 个匹配行 · 已读 ${result.scanned} 个文档` + (result.skipped ? ` · 跳过 ${result.skipped} 项（过大、非 UTF-8 或不可读）` : '') + (result.limit ? `。${result.limit}` : '');
       for (const row of result.rows) {
@@ -28,6 +28,7 @@ export function createWorkspaceSearch(ui, { search, open }) {
   ui.run.onclick = submit;
   ui.query.oninput = () => clear();
   ui.matchCase.onchange = () => clear();
+  if (ui.wholeWord) ui.wholeWord.onchange = () => clear();
   ui.panel.onkeydown = event => {
     if (event.isComposing) return;
     if (event.key === 'Enter' && event.target === ui.query) { event.preventDefault(); void submit(); }

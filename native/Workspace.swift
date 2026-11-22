@@ -65,6 +65,23 @@ final class Workspace {
         }
         return target
     }
+    func operationTarget(_ path: String) throws -> URL {
+        let url = try inside(path)
+        guard url.path != root?.path else { throw failure("不能移动、重命名或删除工作空间根目录。") }
+        let info = try url.resourceValues(forKeys:keys)
+        guard info.isPackage != true, info.isSymbolicLink != true,
+              info.isDirectory == true || info.isRegularFile == true else { throw failure("请选择普通文件或目录。") }
+        return url
+    }
+    func relocate(_ source: URL, to target: URL) throws {
+        let source = try operationTarget(source.path)
+        let destination = try inside(target.path)
+        let parent = try destination.deletingLastPathComponent().resourceValues(forKeys:keys)
+        guard parent.isDirectory == true, parent.isPackage != true,
+              destination.path != root?.path, !destination.path.hasPrefix(source.path + "/") else { throw failure("目标目录无效，不能移入自身。") }
+        guard renameatx_np(AT_FDCWD,source.path,AT_FDCWD,destination.path,UInt32(RENAME_EXCL)) == 0 else { throw failure("移动失败：目标已存在、跨磁盘或目录不可写；未覆盖目标。") }
+        observedDirectories = [root!]
+    }
     private func listing(_ directory: URL) throws -> [String:Any] {
         let info = try directory.resourceValues(forKeys:keys)
         guard info.isDirectory == true, info.isPackage != true else { throw failure("无法展开该文件夹。") }

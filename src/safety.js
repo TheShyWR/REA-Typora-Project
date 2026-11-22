@@ -1,7 +1,8 @@
+import { parseSizedImage } from './image-size.js';
 import { frontMatterPrefix } from './front-matter.js';
 
 // Preserve original Markdown whenever the rich-text model cannot round-trip it.
-export function markdownProtection(text, roundTrip, { footnotes = false } = {}) {
+export function markdownProtection(text, roundTrip, { footnotes = false, sizedImages = false } = {}) {
   let content = text.replace(/^\uFEFF/, '');
   if (text.startsWith('\uFEFF') || text.includes('\r')) return 'BOM 或原始换行格式';
   if (/^\+\+\+[ \t]*\n/.test(content)) return 'TOML Front Matter 元数据';
@@ -13,7 +14,7 @@ export function markdownProtection(text, roundTrip, { footnotes = false } = {}) 
   }
   // Ignore fenced code when checking Markdown/HTML-like constructs.
   let fence = null;
-  const visible = content.split(/\r?\n/).filter(line => {
+  let visible = content.split(/\r?\n/).filter(line => {
     const match = /^ {0,3}(`{3,}|~{3,})/.exec(line);
     if (match) {
       if (!fence) fence = match[1];
@@ -22,6 +23,7 @@ export function markdownProtection(text, roundTrip, { footnotes = false } = {}) 
     }
     return !fence;
   }).join('\n');
+  if (sizedImages) visible = visible.replace(/<img [^\n]*?\/>/g, value => parseSizedImage(value) ? '' : value);
   if (!footnotes && /\[\^[^\]\n]+\]/.test(visible)) return '脚注';
   if (/<(?:!--|\/?[A-Za-z][\w:-]*(?:\s[^>]*|\s*\/?)>|![A-Z]|\?)/.test(visible)) return 'HTML 或自定义标签';
   if (/^\s*(?::::|\$\$\$)/m.test(visible)) return '自定义扩展块';

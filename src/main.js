@@ -1,3 +1,4 @@
+import { sizedImageRemark, sizedImageSpec } from './image-size.js';
 import { extensionPlugin, tocTextHandler, insertExtension } from './extensions.js';
 import { extensionPreviews, waitForDiagrams } from './diagram-preview.js';
 import { createSelectionMap } from './mode-selection.js';
@@ -31,7 +32,7 @@ import './style.css';
 const $ = id => document.getElementById(id);
 const api = window.desktop;
 const fileTree = createFileTree($('files'), { list: path => api.listFolder(path), saveExpanded: (root, paths) => api.saveWorkspaceExpansion(root, paths), open: path => action('open', path), report: text => { $('status').textContent = text; } });
-const workspaceSearch = createWorkspaceSearch({ panel: $('workspace-search'), query: $('workspace-query'), matchCase: $('workspace-case'), run: $('workspace-run'), close: $('workspace-close'), summary: $('workspace-summary'), results: $('workspace-results') }, { search: (query, matchCase) => api.searchWorkspace(query, matchCase), open: row => action('openSearch', row) });
+const workspaceSearch = createWorkspaceSearch({ panel: $('workspace-search'), query: $('workspace-query'), matchCase: $('workspace-case'), wholeWord: $('workspace-whole'), run: $('workspace-run'), close: $('workspace-close'), summary: $('workspace-summary'), results: $('workspace-results') }, { search: (query, matchCase, wholeWord) => api.searchWorkspace(query, matchCase, wholeWord), open: row => action('openSearch', row) });
 const protection = document.createElement('div');
 protection.id = 'protection'; protection.setAttribute('role', 'status');
 protection.style.cssText = 'padding:12px 20px;background:#fff0ce;color:#654300;font-size:13px;line-height:1.6';
@@ -70,6 +71,7 @@ crepe.editor.use($view(imageSchema.node, () => node => {
     if (next.type !== node.type) return false;
     dom.dataset.reaSrc = next.attrs.src;
     dom.alt = next.attrs.alt; dom.title = next.attrs.title;
+    dom.style.width = next.attrs.width ? `${next.attrs.width}px` : '';
     dom.src = imageURL(next.attrs.src, imageToken);
     return true;
   };
@@ -77,7 +79,8 @@ crepe.editor.use($view(imageSchema.node, () => node => {
   update(node);
   return { dom, update };
 }));
-crepe.editor.use(frontMatterRemark).use(frontMatterNode);
+crepe.editor.config(ctx => ctx.update(imageSchema.key, previous => context => sizedImageSpec(previous(context))));
+crepe.editor.use(frontMatterRemark).use(frontMatterNode).use(sizedImageRemark);
 crepe.editor.use($prose(() => frontMatterGuard(message => { $('status').textContent = message; })));
 crepe.editor.use($prose(() => searchPlugin(renderSearch)));
 crepe.editor.use($prose(() => typewriterPlugin(document.querySelector('main'), () => !loading && !sourceMode && !composing && document.body.classList.contains('typewriter') && !document.body.classList.contains('exporting'))));
@@ -172,7 +175,7 @@ function checkProtection() {
   const reason = markdownProtection(raw, text => crepe.editor.action(ctx => {
     const parsed = ctx.get(parserCtx)(text);
     return parsed ? ctx.get(serializerCtx)(parsed) : null;
-  }), { footnotes: true });
+  }), { footnotes: true, sizedImages: true });
   protection.hidden = !reason;
   protection.textContent = reason === '当前排版引擎会改写的语法或格式'
     ? '源码保护：排版转换会改写源格式。为保留原文，当前使用源码模式，仍可编辑和保存。这不一定代表语法不受支持。'
@@ -261,12 +264,34 @@ async function action(kind, file) {
   if ($('preferences').open && !['preferences', 'closePreferences', 'resetPreferences'].includes(kind)) return;
   if (importing) { $('status').textContent = '图片正在导入，请稍后再操作'; return; }
   if (busy) return;
-  if (composing && (kind.startsWith('extension') || kind.startsWith('format') || ['copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
+  if (composing && (kind.startsWith('extension') || kind.startsWith('format') || ['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','attachmentFolder','documentHistory','replaceWorkspace','imageSize','copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
     $('status').textContent = '请先完成当前输入法候选字，再执行操作'; return;
   }
   busy = true;
   try {
     if (kind === 'source') await toggleSource();
+    else if (['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','documentHistory'].includes(kind)) {
+      if (raw !== saved) { $('status').textContent = '请先保存当前修改，再执行文件操作'; return; }
+      const plan = kind === 'moveDocument' ? imageTransferPlan(raw, text => crepe.editor.action(ctx => ctx.get(remarkCtx).parse(text))) : undefined;
+      const doc = await api[kind](plan);
+      if (doc) { await load(doc); await fileTree.refresh(true); if (doc.operationStatus) $('status').textContent = doc.operationStatus; }
+    }
+    else if (kind === 'imageSize') {
+      if (sourceMode) { $('status').textContent = '请在排版模式选中一张图片'; return; }
+      const view = editorView(), { node, from } = view.state.selection;
+      if (node?.type.name !== 'image') { $('status').textContent = '请先点击选中一张图片'; return; }
+      const width = await api.imageSize(node.attrs.width || 0);
+      if (width == null) return;
+      view.dispatch(closeHistory(view.state.tr.setNodeMarkup(from, undefined, { ...node.attrs, width: width || null })));
+      view.dispatch(closeHistory(view.state.tr).setMeta('addToHistory', false)); view.focus();
+    }
+    else if (kind === 'attachmentFolder') { if (await api.attachmentFolder()) $('status').textContent = '附件目录设置已保存；已有图片保持原路径'; }
+    else if (kind === 'replaceWorkspace') {
+      if (raw !== saved) { $('status').textContent = '请先保存当前修改'; return; }
+      if ($('workspace-whole').checked) { $('status').textContent = '跨文件替换目前按普通文本匹配，请取消全词选项后预览'; return; }
+      const result = await api.replaceWorkspace($('workspace-query').value, $('workspace-replacement').value, $('workspace-case').checked);
+      if (result) { if (result.document) await load(result.document); workspaceSearch.changed(); $('status').textContent = result.status; }
+    }
     else if (kind === 'frontMatter') {
       if (sourceMode && !(await toggleSource())) return;
       const view = editorView();

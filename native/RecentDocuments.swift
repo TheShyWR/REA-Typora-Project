@@ -23,6 +23,14 @@ final class RecentDocuments {
         let paths: [String] = [url.standardizedFileURL.path] + urls.map { $0.path }.filter { $0 != oldPath }
         try persist(Self.clean(paths))
     }
+    func relocate(from old: URL, to target: URL?) throws {
+        let prefix = old.path + "/"
+        let paths = urls.compactMap { url -> String? in
+            guard url.path == old.path || url.path.hasPrefix(prefix) else { return url.path }
+            return target.map { $0.path + url.path.dropFirst(old.path.count) }
+        }
+        try persist(Self.clean(paths))
+    }
     func clear() throws { try persist([]) }
     private func persist(_ next: [URL]) throws {
         try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)

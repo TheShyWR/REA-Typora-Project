@@ -24,13 +24,18 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
       window.__nativeReply = (id, value, error) => { const p = pending.get(id); if (!p) return; pending.delete(id); error ? p.reject(new Error(error)) : p.resolve(value); };
       const invoke = (method, ...args) => new Promise((resolve, reject) => { const key = ++id; pending.set(key, {resolve, reject}); window.webkit.messageHandlers.desktop.postMessage({id:key,method,args}); });
       window.desktop = {
+        moveDocument: plan => invoke('moveDocument',plan), trashDocument: () => invoke('trashDocument'),
+        moveFolder: () => invoke('moveFolder'), renameFolder: () => invoke('renameFolder'), trashFolder: () => invoke('trashFolder'),
+        imageSize: width => invoke('imageSize',width),
+        attachmentFolder: () => invoke('attachmentFolder'), documentHistory: () => invoke('documentHistory'),
+        replaceWorkspace: (query,replacement,matchCase) => invoke('replaceWorkspace',query,replacement,matchCase),
         new: () => invoke('new'), open: file => invoke('open', file || null), openRecent: path => invoke('openRecent',path),
         save: (text, saveAs, images) => invoke('save',text,!!saveAs,images || {sources:[],issue:''}), folder: () => invoke('folder'),
         saveWorkspaceExpansion: (root, paths) => invoke('saveWorkspaceExpansion',root,paths),
         restoreWorkspace: () => invoke('restoreWorkspace'), closeWorkspace: () => invoke('closeWorkspace'),
         listFolder: path => invoke('listFolder', path),
         createDocument: () => invoke('createDocument'), createFolder: () => invoke('createFolder'),
-        searchWorkspace: (query, matchCase) => invoke('searchWorkspace',query,matchCase), openSearch: path => invoke('openSearch',path),
+        searchWorkspace: (query, matchCase, wholeWord) => invoke('searchWorkspace',query,matchCase,!!wholeWord), openSearch: path => invoke('openSearch',path),
         preferences: () => invoke('preferences'), savePreferences: value => invoke('savePreferences',value),
         goToLine: count => invoke('goToLine',count), fileState: () => invoke('fileState'), reload: path => invoke('reload', path), rename: () => invoke('rename'),
         onFilesChanged: callback => window.__nativeFilesChanged = callback,
@@ -44,6 +49,7 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
     """
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let icon = Bundle.main.url(forResource:"AppIcon",withExtension:"icns") { NSApp.applicationIconImage = NSImage(contentsOf:icon) }
+        images.attachmentFolder = UserDefaults.standard.string(forKey:"attachmentFolder")
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(self,forURLScheme:"rea-image")
         config.userContentController.add(self, name: "desktop")
@@ -90,6 +96,7 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         }
         section("REA Markdown", [("关于 REA Markdown","about",""),("写作设置…","preferences",","),("退出 REA Markdown","quit","q")])
         section("扩展", [("插入脚注","extensionFootnote",""),("插入正文目录","extensionTOC",""),("插入行内公式","extensionMath",""),("插入公式块","extensionMathBlock",""),("插入 Mermaid 图表","extensionDiagram",""),("表格：在后面插入行","formatTableRow",""),("表格：在后面插入列","formatTableColumn",""),("表格：删除当前行","formatTableDeleteRow",""),("表格：删除当前列","formatTableDeleteColumn",""),("表格：左对齐","formatTableLeft",""),("表格：居中","formatTableCenter",""),("表格：右对齐","formatTableRight","")])
+        section("文件操作", [("移动当前文档…","moveDocument",""),("当前文档移到废纸篓…","trashDocument",""),("移动工作空间子目录…","moveFolder",""),("重命名工作空间子目录…","renameFolder",""),("子目录移到废纸篓…","trashFolder",""),("附件目录设置…","attachmentFolder",""),("选中图片的显示宽度…","imageSize",""),("文档历史…","documentHistory","")])
         section("文件", [("新建","new","n"),("打开…","open","o"),("保存","save","s"),("另存为…","saveAs",""),("打开文件夹…","folder",""),("关闭工作空间","closeWorkspace",""),("在工作空间新建文档…","createDocument",""),("在工作空间新建文件夹…","createFolder",""),("刷新目录","refreshFolder",""),("定位当前文件","revealFile",""),("重命名当前文件…","rename",""),("插入图片…","image",""),("插入 YAML 元数据","frontMatter",""),("导出 PDF…","pdf",""),("打印…","print","p")])
         let recentItem = NSMenuItem(title:"最近打开",action:nil,keyEquivalent:""); recentItem.submenu = recentMenu
         menu.items.first(where:{ $0.submenu?.title == "文件" })?.submenu?.insertItem(recentItem,at:2)
@@ -382,10 +389,10 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
                 guard let path = args.first as? String else { reply(id,error:"缺少文件夹路径"); return }
                 let result = try workspace.list(path); updateWatches(); reply(id,result)
             case "searchWorkspace":
-                guard let root = workspace.root, let query = args.first as? String, args.count == 2, let matchCase = args[1] as? Bool else { reply(id,error:"请先打开工作空间并输入搜索文本。"); return }
+                guard let root = workspace.root, let query = args.first as? String, (args.count == 2 || args.count == 3), let matchCase = args[1] as? Bool else { reply(id,error:"请先打开工作空间并输入搜索文本。"); return }
                 DispatchQueue.global(qos:.userInitiated).async {
                     do {
-                        let result = try WorkspaceSearch.search(root:root,query:query,caseSensitive:matchCase)
+                        let result = try WorkspaceSearch.search(root:root,query:query,caseSensitive:matchCase,wholeWord:args.count > 2 && args[2] as? Bool == true)
                         DispatchQueue.main.async { self.reply(id,result) }
                     } catch {
                         DispatchQueue.main.async { self.reply(id,error:error.localizedDescription) }
@@ -405,6 +412,133 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
                     reply(id,error:"请输入 1–\(count) 之间的整数行号。"); return
                 }
                 reply(id,line)
+            case "imageSize":
+                let panel = NSAlert(); panel.messageText = "图片显示宽度"
+                panel.informativeText = "输入 16–4096 像素，或 0 恢复原始尺寸。只改变显示，原图片不修改；Markdown 将使用明确宽度的 HTML 图片标签。"
+                let input = NSTextField(string:String(args.first as? Int ?? 0)); input.frame = NSRect(x:0,y:0,width:260,height:24)
+                panel.accessoryView = input; panel.addButton(withTitle:"应用"); panel.addButton(withTitle:"取消"); panel.window.initialFirstResponder = input
+                guard panel.runModal() == .alertFirstButtonReturn else { reply(id); return }
+                guard let width = Int(input.stringValue), width == 0 || (16...4096).contains(width) else { throw ImageAssets.failure("请输入 0 或 16–4096 之间的整数。") }
+                reply(id,width)
+            case "attachmentFolder":
+                let panel = NSAlert(); panel.messageText = "新导入图片的附件目录"
+                panel.informativeText = "留空使用“文档名.assets”；或填写文档旁的普通文件夹名称，如 assets。只影响以后导入的图片。"
+                let input = NSTextField(string:UserDefaults.standard.string(forKey:"attachmentFolder") ?? "")
+                input.frame = NSRect(x:0,y:0,width:320,height:24); panel.accessoryView = input
+                panel.addButton(withTitle:"保存设置"); panel.addButton(withTitle:"取消"); panel.window.initialFirstResponder = input
+                guard panel.runModal() == .alertFirstButtonReturn else { reply(id); return }
+                let name = input.stringValue
+                guard name.isEmpty || (!name.hasPrefix(".") && !name.contains("/") && !name.contains("\\") && !name.contains(":") && name.rangeOfCharacter(from:.controlCharacters) == nil && name == name.trimmingCharacters(in:.whitespacesAndNewlines)) else { throw ImageAssets.failure("请输入普通文件夹名称，不含路径或首尾空白。") }
+                images.attachmentFolder = name.isEmpty ? nil : name
+                UserDefaults.standard.set(images.attachmentFolder,forKey:"attachmentFolder"); reply(id,true)
+            case "documentHistory":
+                guard let current else { throw ImageAssets.failure("请先保存文档。") }
+                guard !dirty else { throw ImageAssets.failure("请先保存当前修改，再恢复历史版本。") }
+                let versions = try store.versions(for:current)
+                guard !versions.isEmpty else { throw ImageAssets.failure("暂无历史版本。首次修改并保存后会保留上一个磁盘版本。") }
+                let panel = NSAlert(); panel.messageText = "恢复文档历史"
+                panel.informativeText = "选择后仅载入编辑器，需再次保存才会覆盖磁盘。显示最近 100 个版本，旧版本保存在本机应用支持目录，不自动删除。"
+                let list = NSPopUpButton(frame:NSRect(x:0,y:0,width:420,height:28))
+                let formatter = DateFormatter(); formatter.dateStyle = .medium; formatter.timeStyle = .medium
+                for version in versions { list.addItem(withTitle:formatter.string(from:version.date) + " · \(version.bytes.count) 字节 · " + version.id.prefix(8)) }
+                panel.accessoryView = list; panel.addButton(withTitle:"载入版本"); panel.addButton(withTitle:"取消")
+                guard panel.runModal() == .alertFirstButtonReturn else { reply(id); return }
+                let text = try store.versionText(versions[list.indexOfSelectedItem].id)
+                reply(id,payload(text))
+            case "moveDocument":
+                guard let current, !dirty, store.externalState() == "unchanged" else { throw ImageAssets.failure("请先保存文档并处理外部修改，再移动。") }
+                guard let plan = args.first as? [String:Any], let sources = plan["sources"] as? [String], let issue = plan["issue"] as? String else { throw ImageAssets.failure("缺少附件迁移清单。") }
+                guard issue.isEmpty else { throw ImageAssets.failure(issue) }
+                let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false
+                panel.message = "选择目标目录；引用图片将复制，原附件保留。其他相对链接不会自动更新。"; panel.prompt = "移动到此处"
+                guard panel.runModal() == .OK, let directory = panel.url else { reply(id); return }
+                let target = directory.appendingPathComponent(current.lastPathComponent)
+                let status = try store.move(to:target,sources:sources)
+                remember(target,replacing:FileManager.default.fileExists(atPath:current.path) ? nil : current)
+                images.setDocument(store.current); updateWatches(force:true); window.title = target.lastPathComponent
+                var result = payload(store.savedText); result["operationStatus"] = status; reply(id,result)
+            case "trashDocument":
+                guard let current, !dirty, store.externalState() == "unchanged", let baseline = store.baseline else { throw ImageAssets.failure("请先保存文档并处理外部修改。") }
+                let panel = NSAlert(); panel.messageText = "将当前文档移到废纸篓？"; panel.informativeText = current.path + "\n只移动文档，附件保留。可以从 Finder 废纸篓恢复。"
+                panel.addButton(withTitle:"取消"); panel.addButton(withTitle:"移到废纸篓")
+                guard panel.runModal() == .alertSecondButtonReturn else { reply(id); return }
+                guard store.externalState() == "unchanged" else { throw ImageAssets.failure("确认期间磁盘已变化，未移到废纸篓。") }
+                try store.recordVersion(baseline,for:current); try store.clearRecovery()
+                try FileManager.default.trashItem(at:current,resultingItemURL:nil)
+                store.current = nil; store.baseline = nil; images.setDocument(nil)
+                do { try recent.relocate(from:current,to:nil); recentWarning = nil; refreshRecentMenu() } catch { recentWarning = "文件已移到废纸篓，但最近记录更新失败：" + error.localizedDescription }
+                UserDefaults.standard.removeObject(forKey:"lastDocumentPath"); updateWatches(force:true); window.title = "未命名.md"
+                var result = payload(""); result["operationStatus"] = "文档已移到废纸篓；附件保留。"; reply(id,result)
+            case "moveFolder", "renameFolder", "trashFolder":
+                guard let root = workspace.root, !dirty else { throw ImageAssets.failure("请先选择工作空间并保存当前修改。") }
+                guard store.externalState() == "unchanged" else { throw ImageAssets.failure("当前文档有外部变化，请先处理。") }
+                let chooser = NSOpenPanel(); chooser.canChooseDirectories = true; chooser.canChooseFiles = false; chooser.directoryURL = root
+                chooser.message = "选择工作空间内要操作的子目录"; chooser.prompt = "选择目录"
+                guard chooser.runModal() == .OK, let chosen = chooser.url else { reply(id); return }
+                let source = try workspace.operationTarget(chosen.path)
+                let affected = current.map { $0.path.hasPrefix(source.path + "/") } ?? false
+                var target: URL?
+                var operationWarning = ""
+                if method == "trashFolder" {
+                    let panel = NSAlert(); panel.messageText = "将整个目录移到废纸篓？"; panel.informativeText = source.path + "\n目录内全部文档和附件一起移动。其他文档指向此目录的链接不会自动更新。"
+                    panel.addButton(withTitle:"取消"); panel.addButton(withTitle:"移到废纸篓")
+                    guard panel.runModal() == .alertSecondButtonReturn else { reply(id); return }
+                    _ = try workspace.operationTarget(source.path)
+                    guard store.externalState() == "unchanged" else { throw ImageAssets.failure("确认期间文档已变化，未移到废纸篓。") }
+                    if affected, let current, let bytes = store.baseline { try store.recordVersion(bytes,for:current); try store.clearRecovery() }
+                    try FileManager.default.trashItem(at:source,resultingItemURL:nil)
+                } else {
+                    if method == "moveFolder" {
+                        let destination = NSOpenPanel(); destination.canChooseDirectories = true; destination.canChooseFiles = false; destination.directoryURL = root
+                        destination.message = "选择工作空间内目标目录；目录内部链接保持，跨目录链接不会自动重写。"; destination.prompt = "移动"
+                        guard destination.runModal() == .OK, let parent = destination.url else { reply(id); return }
+                        target = parent.appendingPathComponent(source.lastPathComponent)
+                    } else {
+                        let panel = NSAlert(); panel.messageText = "重命名目录"; panel.informativeText = "目录内部链接保持；其他文档指向此目录的链接不会自动更新。"
+                        let input = NSTextField(string:source.lastPathComponent); input.frame = NSRect(x:0,y:0,width:320,height:24); panel.accessoryView = input
+                        panel.addButton(withTitle:"重命名"); panel.addButton(withTitle:"取消"); panel.window.initialFirstResponder = input
+                        guard panel.runModal() == .alertFirstButtonReturn else { reply(id); return }
+                        let name = input.stringValue
+                        guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains("\\"), !name.contains(":"), name.rangeOfCharacter(from:.controlCharacters) == nil, name == name.trimmingCharacters(in:.whitespacesAndNewlines), !["app","bundle","framework","plugin"].contains((name as NSString).pathExtension.lowercased()) else { throw ImageAssets.failure("目录名称无效。") }
+                        target = source.deletingLastPathComponent().appendingPathComponent(name)
+                    }
+                    try workspace.relocate(source,to:target!)
+                    if affected, let old = current {
+                        do { try store.copyHistory(from:old,to:URL(fileURLWithPath:target!.path + old.path.dropFirst(source.path.count))) }
+                        catch { operationWarning = "；目录已移动，但历史关联复制未完成，旧历史保留：" + error.localizedDescription }
+                    }
+                }
+                do { try recent.relocate(from:source,to:target); recentWarning = nil; refreshRecentMenu() } catch { recentWarning = "目录操作已完成，但最近记录更新失败：" + error.localizedDescription }
+                if affected, let old = current {
+                    store.current = target.map { URL(fileURLWithPath:$0.path + old.path.dropFirst(source.path.count)) }
+                    if store.current == nil { store.baseline = nil; UserDefaults.standard.removeObject(forKey:"lastDocumentPath") }
+                    else { remember(store.current!) }
+                    images.setDocument(store.current); window.title = store.current?.lastPathComponent ?? "未命名.md"
+                }
+                UserDefaults.standard.removeObject(forKey:"workspaceExpansion"); updateWatches(force:true)
+                var result = payload(store.savedText); result["operationStatus"] = method == "trashFolder" ? "目录已移到废纸篓；请核对其他文档的链接。" : "目录操作已完成；请核对跨目录链接。" + operationWarning; reply(id,result)
+            case "replaceWorkspace":
+                guard let root = workspace.root, !dirty, store.externalState() == "unchanged", args.count == 3, let query = args[0] as? String, let replacement = args[1] as? String, let matchCase = args[2] as? Bool else { throw ImageAssets.failure("请先保存当前文档并选择工作空间。") }
+                let plan = try WorkspaceReplacement(root:root,query:query,replacement:replacement,caseSensitive:matchCase)
+                guard !plan.entries.isEmpty else { reply(id,["status":"没有需要替换的内容"]); return }
+                let panel = NSAlert(); panel.messageText = "替换工作空间中的普通文本？"
+                panel.informativeText = "\(plan.entries.count) 个文件，\(plan.count) 处。旧版本会进入文档历史。此操作不是多文件原子事务；中途失败会报告已完成文件。\n" + plan.entries.prefix(8).map { String($0.url.path.dropFirst(root.path.count + 1)) }.joined(separator:"\n") + (plan.entries.count > 8 ? "\n另有 \(plan.entries.count - 8) 个文件" : "")
+                panel.addButton(withTitle:"取消"); panel.addButton(withTitle:"替换并备份")
+                guard panel.runModal() == .alertSecondButtonReturn else { reply(id); return }
+                let completed: [String]
+                do { completed = try plan.apply(historyRoot:store.recoveryDirectory) }
+                catch {
+                    let report = NSAlert(); report.messageText = "跨文件替换未全部完成"
+                    let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:520,height:240)); scroll.hasVerticalScroller = true
+                    let text = NSTextView(frame:NSRect(x:0,y:0,width:500,height:240)); text.isEditable = false; text.string = error.localizedDescription
+                    text.isVerticallyResizable = true; text.textContainer?.widthTracksTextView = true; scroll.documentView = text
+                    report.accessoryView = scroll; report.addButton(withTitle:"关闭"); report.runModal()
+                    throw error
+                }
+                var result: [String:Any] = ["status":"已替换 \(completed.count) 个文件；旧内容可从文档历史恢复。"]
+                if let current, completed.contains(current.path) { result["document"] = try document(current) }
+                updateWatches(force:true); reply(id,result)
+
             case "fileState":
                 reply(id,["path":current?.path ?? "", "state":store.externalState()])
             case "reload":
@@ -423,7 +557,9 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
                 let renamed = try store.rename(input.stringValue)
                 remember(renamed,replacing:current)
                 images.setDocument(renamed); updateWatches(force:true); window.title = renamed.lastPathComponent
-                reply(id,payload(store.savedText))
+                var result = payload(store.savedText)
+                if let warning = store.historyWarning { result["recentWarning"] = [result["recentWarning"],warning].compactMap { $0 }.joined(separator:"；") }
+                reply(id,result)
             case "pdf", "print":
                 guard pendingPrint == nil else { reply(id,error:"已有打印操作正在进行。"); return }
                 let info = NSPrintInfo.shared.copy() as! NSPrintInfo

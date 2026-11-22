@@ -9,10 +9,11 @@ enum WorkspaceSearch {
     static func fingerprint(_ text: String) -> String {
         SHA256.hash(data:Data(normalized(text).utf8)).map { String(format:"%02x",$0) }.joined()
     }
-    static func search(root: URL, query: String, caseSensitive: Bool) throws -> [String:Any] {
+    static func search(root: URL, query: String, caseSensitive: Bool, wholeWord: Bool = false) throws -> [String:Any] {
         guard !query.isEmpty, query.count <= 256, !query.contains("\n"), !query.contains("\r") else {
             throw NSError(domain:"WorkspaceSearch",code:1,userInfo:[NSLocalizedDescriptionKey:"请输入 1–256 个字符的单行搜索文本。"])
         }
+        let expression = wholeWord ? try NSRegularExpression(pattern:"(?<![\\p{L}\\p{N}_])" + NSRegularExpression.escapedPattern(for:query) + "(?![\\p{L}\\p{N}_])",options:caseSensitive ? [] : [.caseInsensitive]) : nil
         let fm = FileManager.default
         let keys: Set<URLResourceKey> = [.isDirectoryKey,.isRegularFileKey,.isSymbolicLinkKey,.isPackageKey,.fileSizeKey]
         let info = try root.resourceValues(forKeys:keys)
@@ -50,7 +51,7 @@ enum WorkspaceSearch {
             var offset = 0
             for (index,line) in text.components(separatedBy:"\n").enumerated() {
                 let ns = line as NSString
-                let match = ns.range(of:query,options:caseSensitive ? [.literal] : [.literal,.caseInsensitive])
+                let match = expression?.firstMatch(in:line,range:NSRange(location:0,length:ns.length))?.range ?? (wholeWord ? NSRange(location:NSNotFound,length:0) : ns.range(of:query,options:caseSensitive ? [.literal] : [.literal,.caseInsensitive]))
                 if match.location != NSNotFound, let range = Range(match,in:line) {
                     let before = line[..<range.lowerBound], after = line[range.upperBound...]
                     let preview = (before.count > 30 ? "…" : "") + before.suffix(30) + line[range] + after.prefix(70) + (after.count > 70 ? "…" : "")

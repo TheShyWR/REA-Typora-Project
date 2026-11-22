@@ -1,3 +1,4 @@
+import { parseSizedImage } from './image-size.js';
 import { decodeString } from 'micromark-util-decode-string';
 
 // Pair source-positioned AST blocks with actual editor blocks. Unsupported
@@ -5,6 +6,7 @@ import { decodeString } from 'micromark-util-decode-string';
 export function createSelectionMap(markdown, ast, doc) {
   const blocks = [], rich = [], pairs = [];
   function collect(node) {
+    if (node.type === 'html' && parseSizedImage(node.value)) { blocks.push({ type: 'paragraph', children: [node], position: node.position }); return; }
     if (['paragraph', 'heading', 'tableCell', 'code', 'yaml', 'math'].includes(node.type)) blocks.push(node);
     else node.children?.forEach(collect);
   }
@@ -31,6 +33,7 @@ export function createSelectionMap(markdown, ast, doc) {
     const from = node.position?.start.offset, to = node.position?.end.offset;
     if (!Number.isInteger(from) || !Number.isInteger(to)) return false;
     const raw = markdown.slice(from, to);
+    if (node.type === 'html' && parseSizedImage(node.value)) { append(output, '\ufffc', from, to); return true; }
     if (node.type === 'text') {
       const expression = /\\[!-/:-@[-`{-~]|&(?:#(?:\d{1,7}|x[\da-f]{1,6})|[\da-z]{1,31});|[\s\S]/gi;
       for (const match of raw.matchAll(expression)) append(output, decodeString(match[0]), from + match.index, from + match.index + match[0].length);

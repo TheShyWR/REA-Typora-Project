@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 final class ImageAssets {
     private(set) var document: URL?
     private(set) var token = UUID().uuidString.lowercased()
+    var attachmentFolder: String?
     static let formats = ["public.png": ("png","image/png"), "public.jpeg": ("jpg","image/jpeg"), "com.compuserve.gif": ("gif","image/gif"), "org.webmproject.webp": ("webp","image/webp")]
     static let maxBytes = 20 * 1024 * 1024
     func setDocument(_ url: URL?) { document = url; token = UUID().uuidString.lowercased() }
@@ -71,8 +72,10 @@ final class ImageAssets {
     }
     private func write(_ data: Data, type: UTType, name: String) throws -> [String:String] {
         guard let document else { throw Self.failure("请先保存文档，再插入图片。") }
-        let directoryName = document.deletingPathExtension().lastPathComponent + ".assets"
+        let directoryName = attachmentFolder ?? (document.deletingPathExtension().lastPathComponent + ".assets")
+        guard !directoryName.isEmpty, !directoryName.hasPrefix("."), !directoryName.contains("/"), !directoryName.contains("\\"), !directoryName.contains(":"), directoryName.rangeOfCharacter(from:.controlCharacters) == nil else { throw Self.failure("附件目录须为当前文档旁的普通文件夹名称。") }
         let directory = document.deletingLastPathComponent().appendingPathComponent(directoryName,isDirectory:true)
+        guard (try? directory.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink) != true else { throw Self.failure("附件目录是符号链接，拒绝写入。") }
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
         let filename = UUID().uuidString.lowercased() + "." + Self.formats[type.identifier]!.0
         try data.write(to:directory.appendingPathComponent(filename),options:.withoutOverwriting)

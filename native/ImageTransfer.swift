@@ -62,7 +62,7 @@ final class ImageTransfer {
             }
         }
     }
-    func save(_ text: String, store: DocumentStore) throws -> String {
+    func save(_ text: String, store: DocumentStore, exclusive: Bool = false) throws -> String {
         do {
             for (destination,data) in entries {
                 try makeParents(destination.deletingLastPathComponent())
@@ -72,7 +72,7 @@ final class ImageTransfer {
                 let handle = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
                 try handle.write(contentsOf:data); try handle.close()
             }
-            let warning = try store.save(text,to:target)
+            let warning = try store.save(text,to:target,exclusive:exclusive)
             return warning ?? (entries.isEmpty && reused == 0 ? "已保存" : "已另存为，复制 \(entries.count) 张图片，复用 \(reused) 张同内容图片")
         } catch {
             var remaining = false
