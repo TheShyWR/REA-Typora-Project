@@ -3,17 +3,38 @@ import CryptoKit
 
 /// Search saved UTF-8 source on a background queue, without changing the workspace tree.
 enum WorkspaceSearch {
+    static let maxMatchingLines = 200
     static func normalized(_ text: String) -> String {
         text.replacingOccurrences(of:"\r\n",with:"\n").replacingOccurrences(of:"\r",with:"\n")
     }
     static func fingerprint(_ text: String) -> String {
         SHA256.hash(data:Data(normalized(text).utf8)).map { String(format:"%02x",$0) }.joined()
     }
-    static func search(root: URL, query: String, caseSensitive: Bool, wholeWord: Bool = false) throws -> [String:Any] {
-        guard !query.isEmpty, query.count <= 256, !query.contains("\n"), !query.contains("\r") else {
-            throw NSError(domain:"WorkspaceSearch",code:1,userInfo:[NSLocalizedDescriptionKey:"请输入 1–256 个字符的单行搜索文本。"])
+    static func search(root: URL, query: String, caseSensitive: Bool, wholeWord: Bool = false, regex: Bool = false) throws -> [String:Any] {
+        let pattern = try WorkspacePattern(query,caseSensitive:caseSensitive,wholeWord:wholeWord,regex:regex)
+        let folder = root.resolvingSymlinksInPath().standardizedFileURL
+        let prefix = folder.path == "/" ? "/" : folder.path + "/"
+        var rows = [[String:Any]]()
+        let stats = try scan(root:root) { url,_,text,deadline in
+            var hash: String?
+            return try pattern.enumerate(text,deadline:deadline,firstPerLine:true) { line,match,number,_,offset in
+                if hash == nil { hash = fingerprint(text) }
+                let ns = line, range = match.range, end = NSMaxRange(range)
+                let preview = (range.location > 30 ? "…" : "") + ns.substring(to:range.location).suffix(30)
+                    + ns.substring(with:range).prefix(100) + (range.length > 100 ? "…" : "")
+                    + ns.substring(from:end).prefix(70) + (ns.length-end > 70 ? "…" : "")
+                rows.append(["path":url.path,"relative":String(url.path.dropFirst(prefix.count)),"line":number,"from":offset+range.location,"to":offset+end,"preview":String(preview),"fingerprint":hash!])
+                return rows.count < maxMatchingLines
+            }
         }
-        let expression = wholeWord ? try NSRegularExpression(pattern:"(?<![\\p{L}\\p{N}_])" + NSRegularExpression.escapedPattern(for:query) + "(?![\\p{L}\\p{N}_])",options:caseSensitive ? [] : [.caseInsensitive]) : nil
+        rows.sort { a,b in
+            let left = a["relative"] as! String, right = b["relative"] as! String
+            return left == right ? (a["line"] as! Int) < (b["line"] as! Int) : left.localizedStandardCompare(right) == .orderedAscending
+        }
+        return ["root":folder.path,"rows":rows,"scanned":stats.scanned,"skipped":stats.skipped,"limit":stats.limit]
+    }
+
+    static func scan(root: URL, visit:(URL,Data,String,TimeInterval) throws -> Bool) throws -> (scanned:Int,skipped:Int,limit:String) {
         let fm = FileManager.default
         let keys: Set<URLResourceKey> = [.isDirectoryKey,.isRegularFileKey,.isSymbolicLinkKey,.isPackageKey,.fileSizeKey]
         let info = try root.resourceValues(forKeys:keys)
@@ -25,12 +46,11 @@ enum WorkspaceSearch {
         guard let items = fm.enumerator(at:root,includingPropertiesForKeys:Array(keys),options:[.skipsHiddenFiles,.skipsPackageDescendants],errorHandler:{ _,_ in skipped += 1; return true }) else {
             throw NSError(domain:"WorkspaceSearch",code:3,userInfo:[NSLocalizedDescriptionKey:"无法读取工作空间。"])
         }
-        var rows = [[String:Any]]()
         let prefix = root.path == "/" ? "/" : root.path + "/"
-        let deadline = Date().addingTimeInterval(10)
+        let deadline = ProcessInfo.processInfo.systemUptime + 10
         for case let url as URL in items {
             visited += 1
-            if visited > 10000 || Date() > deadline { limit = "达到扫描范围或时间上限，请缩小工作空间后重试"; break }
+            if visited > 10000 || ProcessInfo.processInfo.systemUptime > deadline { limit = "达到扫描范围或时间上限，请缩小工作空间后重试"; break }
             guard let item = try? url.resourceValues(forKeys:keys) else { skipped += 1; continue }
             if item.isSymbolicLink == true || item.isPackage == true { items.skipDescendants(); continue }
             guard item.isRegularFile == true, ["md","markdown","txt"].contains(url.pathExtension.lowercased()) else { continue }
@@ -47,25 +67,49 @@ enum WorkspaceSearch {
             } catch { skipped += 1; continue }
             guard data.count <= 2 * 1024 * 1024, let decoded = try? DocumentStore.decode(data), !decoded.contains("\0") else { skipped += 1; continue }
             scanned += 1
-            let text = normalized(decoded), hash = fingerprint(text)
-            var offset = 0
-            for (index,line) in text.components(separatedBy:"\n").enumerated() {
-                let ns = line as NSString
-                let match = expression?.firstMatch(in:line,range:NSRange(location:0,length:ns.length))?.range ?? (wholeWord ? NSRange(location:NSNotFound,length:0) : ns.range(of:query,options:caseSensitive ? [.literal] : [.literal,.caseInsensitive]))
-                if match.location != NSNotFound, let range = Range(match,in:line) {
-                    let before = line[..<range.lowerBound], after = line[range.upperBound...]
-                    let preview = (before.count > 30 ? "…" : "") + before.suffix(30) + line[range] + after.prefix(70) + (after.count > 70 ? "…" : "")
-                    rows.append(["path":resolved.path,"relative":String(resolved.path.dropFirst(prefix.count)),"line":index + 1,"from":offset + match.location,"to":offset + match.location + match.length,"preview":String(preview),"fingerprint":hash])
-                    if rows.count >= 200 { limit = "已显示前 200 个匹配行，请细化关键词"; break }
+            if try !visit(resolved,data,decoded,deadline) { limit = "已达到 200 个匹配行上限，请细化查询"; break }
+        }
+        return (scanned,skipped,limit)
+    }
+}
+
+struct WorkspacePattern {
+    let expression: NSRegularExpression
+
+    init(_ query: String, caseSensitive: Bool, wholeWord: Bool, regex: Bool) throws {
+        guard !query.isEmpty, (regex ? query.utf16.count : query.count) <= 256, !query.contains("\n"), !query.contains("\r"), !query.contains("\r\n") else {
+            throw ImageAssets.failure("请输入 1–256 个字符的单行查询；正则按 UTF-16 单元计数。")
+        }
+        var source = regex ? query : NSRegularExpression.escapedPattern(for:query)
+        if wholeWord { source = "(?<![\\p{L}\\p{N}_])(?:" + source + ")(?![\\p{L}\\p{N}_])" }
+        do { expression = try NSRegularExpression(pattern:source,options:caseSensitive ? [] : [.caseInsensitive]) }
+        catch { throw ImageAssets.failure("无效的正则表达式：" + error.localizedDescription) }
+    }
+
+    /// Source offsets preserve CR/LF bytes; display offsets refer to the normalized textarea.
+    func enumerate(_ text: String, deadline: TimeInterval, firstPerLine: Bool,
+                   visit: @escaping (NSString,NSTextCheckingResult,Int,Int,Int) throws -> Bool) throws -> Bool {
+        var start = text.startIndex, number = 1, sourceOffset = 0, displayOffset = 0
+        while true {
+            guard ProcessInfo.processInfo.systemUptime < deadline else { throw ImageAssets.failure("匹配超时，请缩小范围或简化表达式。") }
+            let end = text[start...].firstIndex { $0 == "\r" || $0 == "\n" || $0 == "\r\n" } ?? text.endIndex
+            let line = String(text[start..<end]), ns = line as NSString
+            let length = ns.length
+            var failure: Error?, proceed = true
+            expression.enumerateMatches(in:line,options:[.reportProgress,.reportCompletion],range:NSRange(location:0,length:length)) { match,flags,stop in
+                if flags.contains(.internalError) { failure = ImageAssets.failure("正则引擎未能完成匹配，请简化表达式。") }
+                else if ProcessInfo.processInfo.systemUptime >= deadline { failure = ImageAssets.failure("匹配超时，请缩小范围或简化表达式。") }
+                else if let match {
+                    do { proceed = try visit(ns,match,number,sourceOffset,displayOffset) } catch { failure = error }
                 }
-                offset += ns.length + 1
+                if failure != nil || !proceed || (match != nil && firstPerLine) { stop.pointee = true }
             }
-            if !limit.isEmpty { break }
+            if let failure { throw failure }
+            if !proceed { return false }
+            if end == text.endIndex { return true }
+            start = text.index(after:end)
+            sourceOffset += length + text[end..<start].utf16.count
+            displayOffset += length + 1; number += 1
         }
-        rows.sort { a,b in
-            let left = a["relative"] as! String, right = b["relative"] as! String
-            return left == right ? (a["line"] as! Int) < (b["line"] as! Int) : left.localizedStandardCompare(right) == .orderedAscending
-        }
-        return ["root":root.path,"rows":rows,"scanned":scanned,"skipped":skipped,"limit":limit]
     }
 }

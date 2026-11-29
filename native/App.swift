@@ -37,14 +37,14 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         moveFolder: () => invoke('moveFolder'), renameFolder: () => invoke('renameFolder'), trashFolder: () => invoke('trashFolder'),
         imageSize: width => invoke('imageSize',width),
         attachmentFolder: () => invoke('attachmentFolder'), documentHistory: () => invoke('documentHistory'),
-        replaceWorkspace: (query,replacement,matchCase) => invoke('replaceWorkspace',query,replacement,matchCase),
+        replaceWorkspace: (query,replacement,matchCase,wholeWord,regex) => invoke('replaceWorkspace',query,replacement,matchCase,!!wholeWord,!!regex),
         new: () => invoke('new'), open: file => invoke('open', file || null), openRecent: path => invoke('openRecent',path),
         save: (text, saveAs, images) => invoke('save',text,!!saveAs,images || {sources:[],issue:''}), folder: () => invoke('folder'),
         saveWorkspaceExpansion: (root, paths) => invoke('saveWorkspaceExpansion',root,paths),
         restoreWorkspace: () => invoke('restoreWorkspace'), closeWorkspace: () => invoke('closeWorkspace'),
         listFolder: path => invoke('listFolder', path),
         createDocument: () => invoke('createDocument'), createFolder: () => invoke('createFolder'),
-        searchWorkspace: (query, matchCase, wholeWord) => invoke('searchWorkspace',query,matchCase,!!wholeWord), openSearch: path => invoke('openSearch',path),
+        searchWorkspace: (query, matchCase, wholeWord, regex) => invoke('searchWorkspace',query,matchCase,!!wholeWord,!!regex), openSearch: path => invoke('openSearch',path),
         fontFamilies: () => invoke('fontFamilies'), exportImage: (src, token) => invoke('exportImage',src,token),
         png: bounds => invoke('png',bounds), exportFile: (format, html) => invoke('exportFile',format,html), preferences: () => invoke('preferences'), savePreferences: value => invoke('savePreferences',value),
         goToLine: count => invoke('goToLine',count), fileState: () => invoke('fileState'), reload: path => invoke('reload', path), rename: () => invoke('rename'),
@@ -275,6 +275,40 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         web.navigationDelegate = nil; window.contentView = nil
         owner.closed(self); ready = false; web = nil
     }
+    private func confirmReplacement(_ plan:WorkspaceReplacement, root:URL, token:String, regex:Bool, whole:Bool) throws -> [String:Any]? {
+        func revalidateWindow() throws {
+            guard ready, workspace.root == root, images.token == token, !dirty, store.externalState() == "unchanged" else {
+                throw ImageAssets.failure("预览期间文档或工作空间发生变化，请保存并重新预览。")
+            }
+            for entry in plan.entries { try owner.checkTarget(entry.url,except:self) }
+        }
+        try revalidateWindow()
+        guard !plan.entries.isEmpty else { return ["status":"没有需要替换的内容"] }
+        let panel = NSAlert()
+        panel.messageText = regex ? "按正则表达式替换工作空间？" : "替换工作空间中的文本？"
+        panel.informativeText = (whole ? "已启用全词。 " : "") + "\(plan.entries.count) 个文件，\(plan.count) 处改动。以下为每个文件的第一处改动。确认后逐文件备份并写入；中途失败会报告已完成的文件。"
+        let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:490,height:140)); scroll.hasVerticalScroller = true
+        let preview = NSTextView(frame:scroll.bounds); preview.isEditable = false; preview.textContainer?.widthTracksTextView = true
+        preview.string = plan.entries.map { $0.url.path + "（\($0.count) 处）\n" + $0.example }.joined(separator:"\n\n")
+        scroll.documentView = preview; panel.accessoryView = scroll
+        panel.addButton(withTitle:"取消"); panel.addButton(withTitle:"替换并备份")
+        guard panel.runModal() == .alertSecondButtonReturn else { return nil }
+        try revalidateWindow()
+        let completed: [String]
+        do { completed = try plan.apply(historyRoot:store.recoveryDirectory) }
+        catch {
+            let report = NSAlert(); report.messageText = "跨文件替换未全部完成"
+            let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:520,height:240)); scroll.hasVerticalScroller = true
+            let text = NSTextView(frame:NSRect(x:0,y:0,width:500,height:240)); text.isEditable = false; text.string = error.localizedDescription
+            text.isVerticallyResizable = true; text.textContainer?.widthTracksTextView = true; scroll.documentView = text
+            report.accessoryView = scroll; report.addButton(withTitle:"关闭"); report.runModal()
+            throw error
+        }
+        var result: [String:Any] = ["status":"已替换 \(completed.count) 个文件；旧内容可从文档历史恢复。"]
+        if let current, completed.contains(current.path) { result["document"] = try document(current) }
+        updateWatches(force:true); return result
+    }
+
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame else { return }
         guard let body = message.body as? [String:Any], let id = body["id"] as? Int, let method = body["method"] as? String, let args = body["args"] as? [Any] else { return }
@@ -435,10 +469,10 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 guard let path = args.first as? String else { reply(id,error:"缺少文件夹路径"); return }
                 let result = try workspace.list(path); updateWatches(); reply(id,result)
             case "searchWorkspace":
-                guard let root = workspace.root, let query = args.first as? String, (args.count == 2 || args.count == 3), let matchCase = args[1] as? Bool else { reply(id,error:"请先打开工作空间并输入搜索文本。"); return }
+                guard let root = workspace.root, let query = args.first as? String, (2...4).contains(args.count), let matchCase = args[1] as? Bool else { reply(id,error:"请先打开工作空间并输入搜索文本。"); return }
                 DispatchQueue.global(qos:.userInitiated).async {
                     do {
-                        let result = try WorkspaceSearch.search(root:root,query:query,caseSensitive:matchCase,wholeWord:args.count > 2 && args[2] as? Bool == true)
+                        let result = try WorkspaceSearch.search(root:root,query:query,caseSensitive:matchCase,wholeWord:args.count > 2 && args[2] as? Bool == true,regex:args.count > 3 && args[3] as? Bool == true)
                         DispatchQueue.main.async { self.reply(id,result) }
                     } catch {
                         DispatchQueue.main.async { self.reply(id,error:error.localizedDescription) }
@@ -566,28 +600,19 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 session.expanded = []; updateWatches(force:true)
                 var result = payload(store.savedText); result["operationStatus"] = method == "trashFolder" ? "目录已移到废纸篓；请核对其他文档的链接。" : "目录操作已完成；请核对跨目录链接。" + operationWarning; reply(id,result)
             case "replaceWorkspace":
-                guard let root = workspace.root, !dirty, store.externalState() == "unchanged", args.count == 3, let query = args[0] as? String, let replacement = args[1] as? String, let matchCase = args[2] as? Bool else { throw ImageAssets.failure("请先保存当前文档并选择工作空间。") }
-                let plan = try WorkspaceReplacement(root:root,query:query,replacement:replacement,caseSensitive:matchCase)
-                for entry in plan.entries { try owner.checkTarget(entry.url,except:self) }
-                guard !plan.entries.isEmpty else { reply(id,["status":"没有需要替换的内容"]); return }
-                let panel = NSAlert(); panel.messageText = "替换工作空间中的普通文本？"
-                panel.informativeText = "\(plan.entries.count) 个文件，\(plan.count) 处。旧版本会进入文档历史。此操作不是多文件原子事务；中途失败会报告已完成文件。\n" + plan.entries.prefix(8).map { String($0.url.path.dropFirst(root.path.count + 1)) }.joined(separator:"\n") + (plan.entries.count > 8 ? "\n另有 \(plan.entries.count - 8) 个文件" : "")
-                panel.addButton(withTitle:"取消"); panel.addButton(withTitle:"替换并备份")
-                guard panel.runModal() == .alertSecondButtonReturn else { reply(id); return }
-                let completed: [String]
-                do { completed = try plan.apply(historyRoot:store.recoveryDirectory) }
-                catch {
-                    let report = NSAlert(); report.messageText = "跨文件替换未全部完成"
-                    let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:520,height:240)); scroll.hasVerticalScroller = true
-                    let text = NSTextView(frame:NSRect(x:0,y:0,width:500,height:240)); text.isEditable = false; text.string = error.localizedDescription
-                    text.isVerticallyResizable = true; text.textContainer?.widthTracksTextView = true; scroll.documentView = text
-                    report.accessoryView = scroll; report.addButton(withTitle:"关闭"); report.runModal()
-                    throw error
+                guard let root = workspace.root, (3...5).contains(args.count), !dirty, store.externalState() == "unchanged",
+                      let query = args[0] as? String, let replacement = args[1] as? String, let matchCase = args[2] as? Bool else { throw ImageAssets.failure("请先保存当前文档并选择工作空间。") }
+                let whole = args.count > 3 && args[3] as? Bool == true, regex = args.count > 4 && args[4] as? Bool == true
+                let token = images.token
+                Task { @MainActor in
+                    do {
+                        let plan = try await Task.detached(priority:.userInitiated) {
+                            try WorkspaceReplacement(root:root,query:query,replacement:replacement,caseSensitive:matchCase,wholeWord:whole,regex:regex)
+                        }.value
+                        let result = try confirmReplacement(plan,root:root,token:token,regex:regex,whole:whole)
+                        reply(id,result as Any? ?? NSNull())
+                    } catch { reply(id,error:error.localizedDescription) }
                 }
-                var result: [String:Any] = ["status":"已替换 \(completed.count) 个文件；旧内容可从文档历史恢复。"]
-                if let current, completed.contains(current.path) { result["document"] = try document(current) }
-                updateWatches(force:true); reply(id,result)
-
             case "fileState":
                 reply(id,["path":current?.path ?? "", "state":store.externalState()])
             case "reload":

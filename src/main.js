@@ -35,7 +35,7 @@ import './style.css';
 const $ = id => document.getElementById(id);
 const api = window.desktop;
 const fileTree = createFileTree($('files'), { list: path => api.listFolder(path), saveExpanded: (root, paths) => api.saveWorkspaceExpansion(root, paths), open: path => action('open', path), report: text => { $('status').textContent = text; } });
-const workspaceSearch = createWorkspaceSearch({ panel: $('workspace-search'), query: $('workspace-query'), matchCase: $('workspace-case'), wholeWord: $('workspace-whole'), run: $('workspace-run'), close: $('workspace-close'), summary: $('workspace-summary'), results: $('workspace-results') }, { search: (query, matchCase, wholeWord) => api.searchWorkspace(query, matchCase, wholeWord), open: row => action('openSearch', row) });
+const workspaceSearch = createWorkspaceSearch({ panel: $('workspace-search'), query: $('workspace-query'), matchCase: $('workspace-case'), wholeWord: $('workspace-whole'), regex: $('workspace-regex'), replacement: $('workspace-replacement'), run: $('workspace-run'), close: $('workspace-close'), summary: $('workspace-summary'), results: $('workspace-results') }, { search: (query, matchCase, wholeWord, regex) => api.searchWorkspace(query, matchCase, wholeWord, regex), open: row => action('openSearch', row) });
 const protection = document.createElement('div');
 protection.id = 'protection'; protection.setAttribute('role', 'status');
 protection.style.cssText = 'padding:12px 20px;background:#fff0ce;color:#654300;font-size:13px;line-height:1.6';
@@ -329,8 +329,7 @@ async function action(kind, file) {
     else if (kind === 'attachmentFolder') { if (await api.attachmentFolder()) $('status').textContent = '附件目录设置已保存；已有图片保持原路径'; }
     else if (kind === 'replaceWorkspace') {
       if (raw !== saved) { $('status').textContent = '请先保存当前修改'; return; }
-      if ($('workspace-whole').checked) { $('status').textContent = '跨文件替换目前按普通文本匹配，请取消全词选项后预览'; return; }
-      const result = await api.replaceWorkspace($('workspace-query').value, $('workspace-replacement').value, $('workspace-case').checked);
+      const result = await api.replaceWorkspace($('workspace-query').value, $('workspace-replacement').value, $('workspace-case').checked, $('workspace-whole').checked, $('workspace-regex').checked);
       if (result) { if (result.document) await load(result.document); workspaceSearch.changed(); $('status').textContent = result.status; }
     }
     else if (kind === 'frontMatter') {
