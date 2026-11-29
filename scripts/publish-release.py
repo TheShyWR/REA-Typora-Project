@@ -77,7 +77,7 @@ def publish(item):
     run('gh','release','edit',tag,'--verify-tag','--draft=false','--latest='+str(item['latest']).lower())
     verify(tag,expected)
     with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as summary:
-        summary.write(f'- Verified [{tag}]({release["html_url"]}) · {len(expected)} assets\n')
+        summary.write(f'- Verified [{tag}](https://github.com/{os.environ["GITHUB_REPOSITORY"]}/releases/tag/{tag}) · {len(expected)} assets\n')
     print('Published and verified:',tag,flush=True)
 
 

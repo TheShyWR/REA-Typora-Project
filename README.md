@@ -188,7 +188,7 @@ open "release/REA Markdown.app"
 ```text
 src/                      Web 编辑器、图片、源码保护和样式
 native/                   AppKit / WebKit 桥及文档、图片存储
-  Resources/AppIcon.icns   应用图标（第三方资源）
+  Resources/AppIcon.icns   REA Markdown 青蓝折带 R 图标
 scripts/                  构建、打包、第三方许可收集
 docs/                     完成度、验收和第三方许可
 index.html                编辑器页面入口
