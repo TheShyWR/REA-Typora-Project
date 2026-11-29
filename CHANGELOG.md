@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.28.0 — 桌面整合
+
+加入同一进程内的多文档窗口、工作空间和草稿隔离、两阶段退出确认及窗口会话恢复。支持原生窗口菜单与键盘焦点导航。合并连续源码输入的大纲刷新，保留恢复草稿时机，并修复无末尾换行文档排版撤销后的字节差异。打包脚本在临时目录验证 ZIP 解压、签名以及文件一致性，再移入 release。仅本地交付。
+
 ## 0.27.1 — KaTeX 安全补丁
 
 Mermaid 与 micromark-extension-math 统一使用项目直接依赖的 KaTeX 0.19.0，移除两份 0.16.47 及附带的 commander。Milkdown 和 Mermaid 版本不变。修正 PDF/PNG 中 Mermaid 数学标签错位，含 MathML 的 foreignObject 图表在原生输出时采用位图；HTML 保留 SVG 和 MathML。
