@@ -1,12 +1,14 @@
-# REA Typora Project · 0.29.0
+# REA Markdown · 0.29.1
+
+<img src="native/Resources/AppIcon.png" width="96" height="96" alt="REA Markdown 青蓝折带 R 图标">
 
 一个以 Typora 编辑体验为目标、分阶段实现的独立 macOS Markdown 编辑器。应用名称为 **REA Markdown**，使用 **Swift / AppKit + WKWebView + Milkdown Crepe**。目前可以在本机打开、编辑、保存 Markdown，并处理本地图片与图片剪贴板。
 
 **当前是可运行的阶段版本。** REA Markdown 独立开发，采用青蓝折带 R 图标。
 
-**本地版本为 0.29.0。工作空间支持逐行正则查找、捕获组替换和全词跨文件替换，确认面板列出每个文件的首处改动。GitHub 历史发布为 0.14.0，本轮未联网复核远端，也未发布。**
+**当前版本 0.29.1。** 采用青蓝折带 R 图标；支持 0.29.0 的工作空间逐行正则、捕获组及全词替换。
 
-[历史发布 0.14.0](https://github.com/TheShyWR/REA-Typora-Project/releases/tag/v0.14.0) · [版本记录](CHANGELOG.md) · [完成度评估](docs/PROGRESS.md) · [验收说明](docs/VALIDATION.md)
+[最新 Release](https://github.com/TheShyWR/REA-Typora-Project/releases/latest) · [版本与校验索引](docs/VERSIONS.md) · [版本记录](CHANGELOG.md) · [完成度](docs/PROGRESS.md) · [验收说明](docs/VALIDATION.md)
 
 ## 目前能做什么
 
@@ -71,11 +73,9 @@
 
 ## 下载与运行
 
-本机 0.29.0 的交付文件为 `release/REA-Markdown-0.29.0-macos-arm64.zip` 及同名 `.sha256`；当前开发只做本地交付。
+在 [GitHub Releases](https://github.com/TheShyWR/REA-Typora-Project/releases) 下载对应版本的 macOS arm64 ZIP 和同名 SHA-256 文件。解压后打开 REA Markdown.app，运行不需要 Node.js。每个历史安装包的下载入口与校验值见 [版本索引](docs/VERSIONS.md)。
 
-历史 GitHub 下载入口：在 [Releases](https://github.com/TheShyWR/REA-Typora-Project/releases) 下载 [REA-Markdown-0.14.0-macos-arm64.zip](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.14.0/REA-Markdown-0.14.0-macos-arm64.zip)，解压后打开 `REA Markdown.app`。运行不需要 Node.js；本地文件编辑不需要网络。
-
-- 当前 0.14.0 下载包为 Apple Silicon / arm64。
+- 当前平台为 Apple Silicon / arm64。
 - 构建目标：macOS 13.0+；尚未在全部旧系统版本验收。
 - 签名：本机 ad-hoc 签名，没有 Developer ID 签名或 Apple 公证。
 - `.sha256` 文件用于校验下载包。
@@ -92,7 +92,7 @@ npm run build:mac
 open "release/REA Markdown.app"
 ```
 
-远端 `main`、标签和附件现状待用户要求发布时联网复核；历史 Release 不代表当前本机 0.29.0。
+每个版本通过审查和本地验收后，由 GitHub Actions 发布并回下载验证。
 
 `npm start` 会构建并打开；`npm run package:mac` 生成 ZIP 和 SHA-256 文件。构建采用当前 Mac 的 CPU 架构，Intel 构建尚未验收。构建中现有的 WebKit 文件类型 API 弃用、IIFE 动态语言加载警告尚未全部消除。
 
@@ -188,7 +188,7 @@ open "release/REA Markdown.app"
 ```text
 src/                      Web 编辑器、图片、源码保护和样式
 native/                   AppKit / WebKit 桥及文档、图片存储
-  Resources/AppIcon.icns   应用图标（第三方资源）
+  Resources/AppIcon.icns   REA Markdown 青蓝折带 R 图标
 scripts/                  构建、打包、第三方许可收集
 docs/                     完成度、验收和第三方许可
 index.html                编辑器页面入口
@@ -242,7 +242,7 @@ THIRD_PARTY_NOTICES.md     第三方归属与许可证边界
 
 ## 版本发布
 
-每次要求提交到 GitHub，均同步源码、README/版本记录、版本标签及可下载的应用 ZIP 与 SHA-256 文件；发布后验证下载内容。具体步骤见 [发布流程](docs/RELEASING.md)。
+每版审查与验收通过后自动同步源码、README/版本记录、版本标签及可下载的应用 ZIP 与 SHA-256 文件；发布前后均校验下载内容。具体步骤见 [发布流程](docs/RELEASING.md)。
 
 ## 许可证与来源
 

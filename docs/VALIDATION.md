@@ -2,7 +2,7 @@
 
 ## 验证入口
 
-当前本地交付为 0.29.0；以下每个版本章节是该次验收记录，不代表本轮文档收尾重新执行了全部实机操作。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
+当前版本为 0.29.1；以下每个版本章节是该次验收记录，不代表本轮文档收尾重新执行了全部实机操作。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
 
 本机持久验证目录：`/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w`。测试脚本和样例留在该目录的 `outputs/0.*-validation/`，不放回源码仓库。仓库没有 `npm test`。
 
@@ -14,6 +14,10 @@ node --test outputs/0.*-validation/*.test.mjs
 0.26.0 的 Swift 入口为 `outputs/0.26.0-validation/main.swift`，编译时使用当前仓库的 DocumentStore、ImageAssets、ImageTransfer、Workspace、WorkspaceSearch、WorkspaceReplace、RecentDocuments；既有 0.8.0/0.11.0 Swift 检查分别覆盖保存监听和附件迁移。浏览器入口为 `outputs/0.26.0-validation/image-browser.mjs` 和 `outputs/0.25.0-validation/browser.mjs`，使用真实前端及原生桥替身，不能替代实机。
 
 实机先发现当前 Computer Use 工具并读取随附说明。本机已验证过 `node_repl + @oai/sky` 入口；同名 app 必须核对完整路径和 Web 资源 URL。内核重置或切换构建后重新绑定辅助函数，不能将开发副本的结果计为最终包验收。最终截图与状态保存在 `outputs/0.26.0-validation/computer-use-final.*`。
+
+## 0.29.1 应用图标与公开交付
+
+本版沿用 0.29.0 的编辑器功能，替换图标并加入发布队列。本地 JS 回归 113/113；最终解压 app 实际打开、编辑和保存通过，关于窗口为 0.29.1 (31)，图标与本次 ICNS 对应。历史公开包逐个验证原 ZIP 校验值、包版本、严格 ad-hoc 签名、非品牌资源字节和剥离签名后的可执行文件字节。安装包索引与原始/公开 SHA-256 见 VERSIONS.md；线上完成状态见 GitHub Releases 与发布工作流记录。
 
 ## 0.29.0 工作空间查找与替换（2026-11-29）
 

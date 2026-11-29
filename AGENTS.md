@@ -20,5 +20,5 @@
 - 当前本地版本由 package.json / native/Info.plist 确定；评分只以 docs/PROGRESS.md 的当前汇总为准。
 - 下一批和开放差异只以 docs/ROADMAP.md 为准；细节见 docs/EXTENSIONS.md、docs/FILE_OPERATIONS.md。
 - 按完整批次持续实施、测试、修复和本地交付，不在每个小功能后停下；沿用用户选择的模型。
-- GitHub 仅在用户明确要求时发布；完整流程和指定通道见 docs/RELEASING.md。
+- 所有者自 2026-11-29 起持续授权：每个版本开发、审查、测试和最终包验收完成后，直接提交本版本源码与说明，执行 npm run release:github，通过 GitHub Actions 发布 ZIP 及 SHA-256，跟进至回下载字节校验成功。常规版本无需逐次询问。失败保留证据，具体流程见 docs/RELEASING.md。
 - 独立验证证据与旧交付包保留；记忆、全局配置、清场和提交按当前会话授权执行。
