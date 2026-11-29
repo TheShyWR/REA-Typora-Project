@@ -116,3 +116,13 @@
 @media print { .rea-rendered-block { display: none !important; } .rea-diagram, .rea-math { break-inside: avoid; } }
 
 .rea-rendered-block .preview-panel, .rea-rendered-block .preview-toggle-button { display: none !important; }
+
+.theme-css { display:grid; gap:6px; margin-top:16px; font-size:13px }
+.theme-css textarea { font:13px/1.5 ui-monospace,monospace; color:inherit; background:inherit }
+body .milkdown, body.dark .milkdown { --crepe-color-background:var(--rea-paper,#faf9f6); --crepe-color-on-background:var(--rea-ink,#30342f); --crepe-color-primary:var(--rea-accent,#52684c) }
+body.dark .milkdown { --crepe-color-background:var(--rea-paper,#20241f); --crepe-color-on-background:var(--rea-ink,#d9dfd5); --crepe-color-primary:var(--rea-accent,#a6c09b) }
+main,#source { background-color:var(--rea-paper,transparent); color:var(--rea-ink,inherit) }
+body.exporting #app { display:none!important }
+body.exporting { margin:0 }
+#rea-output.pdf-layout :is(img,svg) { max-height:var(--figure-height); object-fit:contain }
+#rea-output.pdf-layout a { color:inherit }

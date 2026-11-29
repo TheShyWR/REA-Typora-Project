@@ -1,22 +1,31 @@
 import Cocoa
 import WebKit
 
-final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, NSWindowDelegate, WKNavigationDelegate, WKURLSchemeHandler {
+final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WKNavigationDelegate, WKURLSchemeHandler {
+    unowned let owner: DesktopApp
+    var session: WindowSession
+    let shouldRecover: Bool
+    var position: EditorPosition?
+    init(owner: DesktopApp, session: WindowSession, recover: Bool) {
+        self.owner = owner; self.session = session; self.shouldRecover = recover
+    }
     var window: NSWindow!
     var web: WKWebView!
     let store = DocumentStore()
     let images = ImageAssets()
     var current: URL? { store.current }
-    private var pendingPrint: (id: Int, destination: URL?, temporary: URL)?
+    private var printRequest: Int?
+    private var chosenPandoc: URL?
     var dirty = false
     var ready = false
     var starting = true
+    var recoveredText: String?
     var pending: URL?
     let workspace = Workspace()
     let watcher = FileWatcher()
     let preferences = WritingPreferences()
-    let recent = RecentDocuments()
-    let recentMenu = NSMenu(title:"最近打开")
+    var recent: RecentDocuments { owner.recent }
+    var recentMenu: NSMenu { owner.recentMenu }
     var recentWarning: String?
     let bridge = """
     (() => {
@@ -28,18 +37,20 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         moveFolder: () => invoke('moveFolder'), renameFolder: () => invoke('renameFolder'), trashFolder: () => invoke('trashFolder'),
         imageSize: width => invoke('imageSize',width),
         attachmentFolder: () => invoke('attachmentFolder'), documentHistory: () => invoke('documentHistory'),
-        replaceWorkspace: (query,replacement,matchCase) => invoke('replaceWorkspace',query,replacement,matchCase),
+        replaceWorkspace: (query,replacement,matchCase,wholeWord,regex) => invoke('replaceWorkspace',query,replacement,matchCase,!!wholeWord,!!regex),
         new: () => invoke('new'), open: file => invoke('open', file || null), openRecent: path => invoke('openRecent',path),
         save: (text, saveAs, images) => invoke('save',text,!!saveAs,images || {sources:[],issue:''}), folder: () => invoke('folder'),
         saveWorkspaceExpansion: (root, paths) => invoke('saveWorkspaceExpansion',root,paths),
         restoreWorkspace: () => invoke('restoreWorkspace'), closeWorkspace: () => invoke('closeWorkspace'),
         listFolder: path => invoke('listFolder', path),
         createDocument: () => invoke('createDocument'), createFolder: () => invoke('createFolder'),
-        searchWorkspace: (query, matchCase, wholeWord) => invoke('searchWorkspace',query,matchCase,!!wholeWord), openSearch: path => invoke('openSearch',path),
-        preferences: () => invoke('preferences'), savePreferences: value => invoke('savePreferences',value),
+        searchWorkspace: (query, matchCase, wholeWord, regex) => invoke('searchWorkspace',query,matchCase,!!wholeWord,!!regex), openSearch: path => invoke('openSearch',path),
+        fontFamilies: () => invoke('fontFamilies'), exportImage: (src, token) => invoke('exportImage',src,token),
+        png: bounds => invoke('png',bounds), exportFile: (format, html) => invoke('exportFile',format,html), preferences: () => invoke('preferences'), savePreferences: value => invoke('savePreferences',value),
         goToLine: count => invoke('goToLine',count), fileState: () => invoke('fileState'), reload: path => invoke('reload', path), rename: () => invoke('rename'),
         onFilesChanged: callback => window.__nativeFilesChanged = callback,
-        dirty: (value, text) => invoke('dirty',value,text), pdf: () => invoke('pdf'), print: () => invoke('print'),
+        viewPosition: (path, token, position) => invoke('viewPosition',path,token,position),
+        dirty: (value, text, token) => invoke('dirty',value,text,token || null), pdfPaper: () => invoke('pdfPaper'), pdf: plan => invoke('pdf',plan), print: () => invoke('print'),
         copyMarkdown: text => invoke('copyMarkdown',text), plainText: () => invoke('plainText'),
         pickImage: () => invoke('pickImage'), importImages: (images, token) => invoke('importImages', images, token),
         ready: () => invoke('ready'), onAction: callback => window.__nativeAction = callback,
@@ -47,8 +58,7 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
       };
     })();
     """
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        if let icon = Bundle.main.url(forResource:"AppIcon",withExtension:"icns") { NSApp.applicationIconImage = NSImage(contentsOf:icon) }
+    func present() {
         images.attachmentFolder = UserDefaults.standard.string(forKey:"attachmentFolder")
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(self,forURLScheme:"rea-image")
@@ -58,10 +68,18 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         web.navigationDelegate = self
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 820), styleMask: [.titled,.closable,.miniaturizable,.resizable], backing: .buffered, defer: false)
         window.title = "REA Markdown"; window.minSize = NSSize(width: 720, height: 500)
+        window.isReleasedWhenClosed = false; window.tabbingMode = .disallowed
         window.contentView = web; window.delegate = self; window.center()
+        if let frame = session.frame {
+            let rect = NSRectFromString(frame)
+            if rect.width >= 720, rect.height >= 500, let screen = NSScreen.screens.first(where:{ $0.visibleFrame.intersects(rect) }) {
+                window.setFrame(window.constrainFrameRect(rect,to:screen),display:false)
+            }
+        } else if let prior = owner.editors.dropLast().last?.window {
+            window.setFrameTopLeftPoint(NSPoint(x:prior.frame.minX+24,y:prior.frame.maxY-24))
+        }
         let root = Bundle.main.resourceURL!.appendingPathComponent("web")
         web.loadFileURL(root.appendingPathComponent("index.html"), allowingReadAccessTo: root)
-        setupMenu()
         watcher.onChange = { [weak self] in
             guard let self, self.ready else { return }
             self.updateWatches(force:true)
@@ -91,13 +109,13 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
             let top = NSMenuItem(); let sub = NSMenu(title: name); top.submenu = sub; menu.addItem(top)
             for (title, action, key) in entries {
                 let item = NSMenuItem(title: title, action: #selector(menuAction(_:)), keyEquivalent: key)
-                item.representedObject = action; item.target = self; sub.addItem(item)
+                item.representedObject = action; item.target = owner; sub.addItem(item)
             }
         }
         section("REA Markdown", [("关于 REA Markdown","about",""),("写作设置…","preferences",","),("退出 REA Markdown","quit","q")])
         section("扩展", [("插入脚注","extensionFootnote",""),("插入正文目录","extensionTOC",""),("插入行内公式","extensionMath",""),("插入公式块","extensionMathBlock",""),("插入 Mermaid 图表","extensionDiagram",""),("表格：在后面插入行","formatTableRow",""),("表格：在后面插入列","formatTableColumn",""),("表格：删除当前行","formatTableDeleteRow",""),("表格：删除当前列","formatTableDeleteColumn",""),("表格：左对齐","formatTableLeft",""),("表格：居中","formatTableCenter",""),("表格：右对齐","formatTableRight","")])
         section("文件操作", [("移动当前文档…","moveDocument",""),("当前文档移到废纸篓…","trashDocument",""),("移动工作空间子目录…","moveFolder",""),("重命名工作空间子目录…","renameFolder",""),("子目录移到废纸篓…","trashFolder",""),("附件目录设置…","attachmentFolder",""),("选中图片的显示宽度…","imageSize",""),("文档历史…","documentHistory","")])
-        section("文件", [("新建","new","n"),("打开…","open","o"),("保存","save","s"),("另存为…","saveAs",""),("打开文件夹…","folder",""),("关闭工作空间","closeWorkspace",""),("在工作空间新建文档…","createDocument",""),("在工作空间新建文件夹…","createFolder",""),("刷新目录","refreshFolder",""),("定位当前文件","revealFile",""),("重命名当前文件…","rename",""),("插入图片…","image",""),("插入 YAML 元数据","frontMatter",""),("导出 PDF…","pdf",""),("打印…","print","p")])
+        section("文件", [("新建","new","n"),("新建窗口","newWindow","N"),("在新窗口打开…","openWindow","O"),("打开…","open","o"),("保存","save","s"),("另存为…","saveAs",""),("打开文件夹…","folder",""),("关闭工作空间","closeWorkspace",""),("在工作空间新建文档…","createDocument",""),("在工作空间新建文件夹…","createFolder",""),("刷新目录","refreshFolder",""),("定位当前文件","revealFile",""),("重命名当前文件…","rename",""),("插入图片…","image",""),("插入 YAML 元数据","frontMatter",""),("导出 HTML…","html",""),("导出 PNG…","png",""),("导出 Word…","docx",""),("导出 PDF…","pdf",""),("打印…","print","p")])
         let recentItem = NSMenuItem(title:"最近打开",action:nil,keyEquivalent:""); recentItem.submenu = recentMenu
         menu.items.first(where:{ $0.submenu?.title == "文件" })?.submenu?.insertItem(recentItem,at:2)
         refreshRecentMenu()
@@ -105,10 +123,13 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         for (title, selector, key) in [("撤销","undo:","z"),("重做","redo:","Z"),("剪切","cut:","x"),("复制","copy:","c"),("粘贴","paste:","v"),("全选","selectAll:","a")] {
             editMenu.addItem(withTitle:title, action:Selector(selector), keyEquivalent:key)
         }
-        section("视图",[("源码模式","source","/"),("跳转到行…","goToLine","l"),("查找","find","f"),("查找下一个","findNext","g"),("查找上一个","findPrevious","G"),("查找与替换","replace",""),("搜索工作空间…","workspaceSearch","F"),("专注模式","focus",""),("打字机模式","typewriter",""),("切换主题","theme","")])
+        section("视图",[("源码模式","source","/"),("跳转到行…","goToLine","l"),("查找","find","f"),("查找下一个","findNext","g"),("查找上一个","findPrevious","G"),("查找与替换","replace",""),("搜索工作空间…","workspaceSearch","F"),("专注模式","focus",""),("打字机模式","typewriter",""),("切换主题","theme",""),("聚焦正文","focusEditor","j"),("聚焦文档导航","focusNavigation","k")])
+        for item in menu.items.compactMap({$0.submenu}).flatMap({$0.items}) where ["focusEditor","focusNavigation"].contains(item.representedObject as? String ?? "") {
+            item.keyEquivalentModifierMask = [.command,.option]
+        }
         for (title, action, key) in [("复制为 Markdown","copyMarkdown",""),("粘贴为纯文本","pastePlain","V")] {
             let item = NSMenuItem(title:title,action:#selector(menuAction(_:)),keyEquivalent:key)
-            item.representedObject = action; item.target = self; editMenu.addItem(item)
+            item.representedObject = action; item.target = owner; editMenu.addItem(item)
         }
         section("格式", [
             ("正文","formatParagraph","0"),
@@ -124,20 +145,25 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
                 item.keyEquivalentModifierMask = [.command,.option]
             }
         }
-        NSApp.mainMenu = menu
+        let windows = NSMenu(title:"窗口")
+        let top = NSMenuItem(); top.submenu = windows; menu.addItem(top)
+        windows.addItem(withTitle:"关闭窗口",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
+        windows.addItem(withTitle:"最小化",action:#selector(NSWindow.performMiniaturize(_:)),keyEquivalent:"m")
+        windows.addItem(withTitle:"全部移到前面",action:#selector(NSApplication.arrangeInFront(_:)),keyEquivalent:"")
+        NSApp.mainMenu = menu; NSApp.windowsMenu = windows
     }
     func refreshRecentMenu() {
         recentMenu.removeAllItems()
         for url in recent.urls {
             let item = NSMenuItem(title:url.lastPathComponent + " — " + url.deletingLastPathComponent().lastPathComponent,action:#selector(openRecentDocument(_:)),keyEquivalent:"")
-            item.target = self; item.representedObject = url.path; item.toolTip = url.path; recentMenu.addItem(item)
+            item.target = owner; item.representedObject = url.path; item.toolTip = url.path; recentMenu.addItem(item)
         }
         if recent.urls.isEmpty {
             let empty = NSMenuItem(title:"暂无最近文档",action:nil,keyEquivalent:""); empty.isEnabled = false; recentMenu.addItem(empty)
         } else {
             recentMenu.addItem(.separator())
             let clear = NSMenuItem(title:"清空最近记录",action:#selector(clearRecentDocuments),keyEquivalent:"")
-            clear.target = self; recentMenu.addItem(clear)
+            clear.target = owner; recentMenu.addItem(clear)
         }
     }
     func remember(_ url: URL, replacing old: URL? = nil) {
@@ -163,11 +189,11 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         String(data: try! JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed,.sortedKeys]), encoding: .utf8)!
     }
     func reply(_ id: Int, _ value: Any = NSNull(), error: String? = nil) {
-        web.evaluateJavaScript("window.__nativeReply(\(id),\(json(value)),\(json(error as Any? ?? NSNull())))")
+        web?.evaluateJavaScript("window.__nativeReply(\(id),\(json(value)),\(json(error as Any? ?? NSNull())))")
     }
     func mayDiscard() -> Bool {
         if !dirty { return true }
-        let alert = NSAlert(); alert.messageText = "当前文档尚未保存"; alert.informativeText = "取消后可先保存；放弃修改将丢失未保存内容。"
+        let alert = NSAlert(); alert.messageText = "当前文档尚未保存"; alert.informativeText = (current?.path ?? window.title) + "\n取消后可先保存；放弃修改将丢失未保存内容。"
         alert.addButton(withTitle:"取消"); alert.addButton(withTitle:"放弃修改")
         return alert.runModal() == .alertSecondButtonReturn
     }
@@ -177,7 +203,8 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         if let current { paths.insert(current); paths.insert(current.deletingLastPathComponent()) }
         watcher.watch(paths,force:force)
     }
-    func applicationDidBecomeActive(_ notification: Notification) {
+    func windowDidBecomeKey(_ notification: Notification) {
+        images.attachmentFolder = UserDefaults.standard.string(forKey:"attachmentFolder")
         guard ready else { return }
         updateWatches(force:true)
         web.evaluateJavaScript("window.__nativeFilesChanged?.(\(json(["root":workspace.root?.path ?? "", "path":current?.path ?? ""])))")
@@ -189,10 +216,16 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         return result
     }
     func document(_ url: URL) throws -> [String: String] {
+        try owner.checkTarget(url,except:self)
+        if current != nil { owner.rememberPosition(snapshot()) }
         let text = try store.open(url)
+        position = nil
         images.setDocument(url); updateWatches(); remember(url)
         dirty = false; window.isDocumentEdited = false; window.title = url.lastPathComponent
-        return payload(text)
+        var result = payload(text)
+        if let saved = restoredPosition() { result["viewPosition"] = saved }
+        session.position = nil; session.digest = nil
+        return result
     }
     func restoreDrafts() {
         do {
@@ -208,47 +241,74 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
                 alert.addButton(withTitle:"恢复"); alert.addButton(withTitle:"保留，下次处理"); alert.addButton(withTitle:"丢弃草稿")
                 let choice = alert.runModal()
                 if choice == .alertFirstButtonReturn {
+                    if dirty {
+                        do { try owner.recover(draft,from:url) } catch { show(error) }
+                        continue
+                    }
                     try store.restore(draft, from:url)
                     images.setDocument(current); updateWatches()
                     dirty = true; window.isDocumentEdited = true; window.title = current?.lastPathComponent ?? "恢复的未命名.md"
                     web.evaluateJavaScript("window.__nativeDocument(\(json(payload(draft.text))))")
-                    break
                 } else if choice == .alertThirdButtonReturn { try FileManager.default.removeItem(at:url) }
             }
         } catch { show(error) }
     }
-    func mayClose() -> Bool {
-        guard mayDiscard() else { return false }
-        do { try store.clearRecovery(); dirty = false; return true }
-        catch { show(error); return false }
+    @MainActor func freezeForClose() async throws {
+        guard ready && !starting else { return }
+        let result = try await web.evaluateJavaScript("window.__nativeCloseState()")
+        guard let snapshot = result as? [String:Any], let edited = snapshot["dirty"] as? Bool,
+              snapshot["path"] as? String == (current?.path ?? "") else { throw ImageAssets.failure("请先完成当前输入或文件操作，再关闭窗口。") }
+        if let value = EditorPosition.decode(snapshot["position"]) { position = value }
+        if edited, let text = snapshot["text"] as? String { try store.checkpoint(text) }
+        dirty = edited; window.isDocumentEdited = edited
     }
-    func openExternal(_ url: URL) {
-        if !ready || starting { pending = url; return }
-        guard mayDiscard() else { return }
-        do { web.evaluateJavaScript("window.__nativeDocument(\(json(try document(url))))"); window.makeKeyAndOrderFront(nil) }
-        catch { show(error) }
-    }
-    func application(_ sender: NSApplication, openFiles filenames: [String]) {
-        if let file = filenames.first { openExternal(URL(fileURLWithPath: file)) }
-        sender.reply(toOpenOrPrint: .success)
-    }
+    func resumeEditing() { web?.evaluateJavaScript("window.__nativeResumeEditing?.()") }
     @objc private func printFinished(_ operation: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
-        guard let job = pendingPrint else { return }
-        pendingPrint = nil
-        guard let destination = job.destination else { reply(job.id,success); return }
-        defer { try? FileManager.default.removeItem(at:job.temporary) }
-        guard success else { reply(job.id,error:"PDF 分页生成失败。"); return }
-        do {
-            let data = try Data(contentsOf:job.temporary)
-            guard !data.isEmpty else { reply(job.id,error:"PDF 未生成。"); return }
-            try data.write(to:destination,options:.atomic)
-            reply(job.id,true)
-        } catch { reply(job.id,error:error.localizedDescription) }
+        guard let id = printRequest else { return }
+        printRequest = nil; reply(id,success)
     }
     func show(_ error: Error) { let alert = NSAlert(error:error); alert.runModal() }
-    func windowShouldClose(_ sender: NSWindow) -> Bool { mayClose() }
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { mayClose() ? .terminateNow : .terminateCancel }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { dirty = false; return true }
+    func windowShouldClose(_ sender: NSWindow) -> Bool { owner.closeWindow(self); return false }
+    func windowWillClose(_ notification: Notification) {
+        web.configuration.userContentController.removeScriptMessageHandler(forName:"desktop")
+        watcher.onChange = nil; watcher.watch([])
+        web.navigationDelegate = nil; window.contentView = nil
+        owner.closed(self); ready = false; web = nil
+    }
+    private func confirmReplacement(_ plan:WorkspaceReplacement, root:URL, token:String, regex:Bool, whole:Bool) throws -> [String:Any]? {
+        func revalidateWindow() throws {
+            guard ready, workspace.root == root, images.token == token, !dirty, store.externalState() == "unchanged" else {
+                throw ImageAssets.failure("预览期间文档或工作空间发生变化，请保存并重新预览。")
+            }
+            for entry in plan.entries { try owner.checkTarget(entry.url,except:self) }
+        }
+        try revalidateWindow()
+        guard !plan.entries.isEmpty else { return ["status":"没有需要替换的内容"] }
+        let panel = NSAlert()
+        panel.messageText = regex ? "按正则表达式替换工作空间？" : "替换工作空间中的文本？"
+        panel.informativeText = (whole ? "已启用全词。 " : "") + "\(plan.entries.count) 个文件，\(plan.count) 处改动。以下为每个文件的第一处改动。确认后逐文件备份并写入；中途失败会报告已完成的文件。"
+        let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:490,height:140)); scroll.hasVerticalScroller = true
+        let preview = NSTextView(frame:scroll.bounds); preview.isEditable = false; preview.textContainer?.widthTracksTextView = true
+        preview.string = plan.entries.map { $0.url.path + "（\($0.count) 处）\n" + $0.example }.joined(separator:"\n\n")
+        scroll.documentView = preview; panel.accessoryView = scroll
+        panel.addButton(withTitle:"取消"); panel.addButton(withTitle:"替换并备份")
+        guard panel.runModal() == .alertSecondButtonReturn else { return nil }
+        try revalidateWindow()
+        let completed: [String]
+        do { completed = try plan.apply(historyRoot:store.recoveryDirectory) }
+        catch {
+            let report = NSAlert(); report.messageText = "跨文件替换未全部完成"
+            let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:520,height:240)); scroll.hasVerticalScroller = true
+            let text = NSTextView(frame:NSRect(x:0,y:0,width:500,height:240)); text.isEditable = false; text.string = error.localizedDescription
+            text.isVerticallyResizable = true; text.textContainer?.widthTracksTextView = true; scroll.documentView = text
+            report.accessoryView = scroll; report.addButton(withTitle:"关闭"); report.runModal()
+            throw error
+        }
+        var result: [String:Any] = ["status":"已替换 \(completed.count) 个文件；旧内容可从文档历史恢复。"]
+        if let current, completed.contains(current.path) { result["document"] = try document(current) }
+        updateWatches(force:true); return result
+    }
+
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame else { return }
         guard let body = message.body as? [String:Any], let id = body["id"] as? Int, let method = body["method"] as? String, let args = body["args"] as? [Any] else { return }
@@ -257,20 +317,30 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
             case "ready":
                 guard !ready else { reply(id); return }
                 ready = true
-                restoreDrafts()
+                defer { if shouldRecover { owner.finishStartup() } }
+                if let text = recoveredText {
+                    images.setDocument(current); updateWatches()
+                    dirty = true; window.isDocumentEdited = true; window.title = current?.lastPathComponent ?? "恢复的未命名.md"
+                    web.evaluateJavaScript("window.__nativeDocument(\(json(payload(text))))")
+                    recoveredText = nil
+                }
+                if shouldRecover { restoreDrafts() }
                 starting = false
                 if let url = pending {
-                    pending = nil; openExternal(url)
-                } else if !dirty, current == nil,
-                          let path = UserDefaults.standard.string(forKey:"lastDocumentPath"),
-                          path.hasPrefix("/"), path.rangeOfCharacter(from:.controlCharacters) == nil {
-                    do {
-                        let restored = try document(URL(fileURLWithPath:path))
-                        web.evaluateJavaScript("window.__nativeDocument(\(json(restored)))")
-                    } catch {
-                        reply(id,["warning":"上次文档无法打开，可使用“打开”重新选择：" + error.localizedDescription]); return
+                    pending = nil
+                    if dirty {
+                        if current?.standardizedFileURL != url.standardizedFileURL { owner.open(url) }
+                    } else {
+                        do { web.evaluateJavaScript("window.__nativeDocument(\(json(try document(url))))") }
+                        catch { reply(id,["warning":"文档无法打开：" + error.localizedDescription]); return }
                     }
+                } else if !dirty && (!shouldRecover || session.frame != nil) {
+                    web.evaluateJavaScript("window.__nativeDocument(\(json(payload(""))))")
                 }
+                reply(id)
+            case "viewPosition":
+                if args.count == 3, let path = args[0] as? String, path == current?.path,
+                   args[1] as? String == images.token, let value = EditorPosition.decode(args[2]) { position = value }
                 reply(id)
             case "copyMarkdown":
                 guard let text = args.first as? String else { reply(id,error:"缺少复制内容。"); return }
@@ -281,24 +351,37 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
             case "preferences": reply(id,preferences.load())
             case "savePreferences":
                 guard let value = args.first as? [String:Any] else { reply(id,error:"缺少写作设置"); return }
-                reply(id,try preferences.save(value))
+                let saved = try preferences.save(value)
+                for editor in owner.editors where editor !== self && editor.ready {
+                    editor.web?.evaluateJavaScript("window.__nativeRefreshSettings?.()")
+                }
+                reply(id,saved)
             case "dirty":
+                guard ready && !starting else { reply(id); return }
+                guard args.count == 3, (args[2] as? String == images.token || (args[2] is NSNull && current == nil)) else { reply(id); return }
                 guard let value = args.first as? Bool, args.count > 1, let text = args[1] as? String else { reply(id,error:"缺少恢复草稿内容"); return }
                 dirty = value; window.isDocumentEdited = dirty
                 if dirty { try store.checkpoint(text) } else { try store.clearRecovery() }
                 reply(id)
             case "new":
-                guard mayDiscard() else { reply(id); return }; try store.new(); UserDefaults.standard.removeObject(forKey:"lastDocumentPath"); recentWarning = nil; images.setDocument(nil); updateWatches(); dirty = false; window.isDocumentEdited = false; window.title = "未命名.md"; reply(id,payload(""))
+                guard mayDiscard() else { reply(id); return }; owner.rememberPosition(snapshot()); try store.new(); position = nil; UserDefaults.standard.removeObject(forKey:"lastDocumentPath"); recentWarning = nil; images.setDocument(nil); updateWatches(); dirty = false; window.isDocumentEdited = false; window.title = "未命名.md"; reply(id,payload(""))
             case "openRecent":
                 guard let path = args.first as? String, recent.contains(path) else { reply(id,error:"该文档已不在最近记录中。"); return }
+                let url = URL(fileURLWithPath:path)
+                if let other = owner.occupant(url,except:self) { other.window.makeKeyAndOrderFront(nil); reply(id); return }
                 guard mayDiscard() else { reply(id); return }
-                reply(id,try document(URL(fileURLWithPath:path)))
+                reply(id,try document(url))
             case "open", "openSearch":
-                guard mayDiscard() else { reply(id); return }
                 var url: URL?
                 if let file = args.first as? String { url = try workspace.document(file) }
                 else { let panel = NSOpenPanel(); panel.allowedFileTypes = ["md","markdown","txt"]; panel.allowsMultipleSelection = false; if panel.runModal() == .OK { url = panel.url } }
                 if let url {
+                    if let other = owner.occupant(url,except:self) {
+                        other.window.makeKeyAndOrderFront(nil)
+                        if method == "openSearch" { reply(id,error:"文档已在另一窗口打开，请在该窗口定位。") } else { reply(id) }
+                        return
+                    }
+                    guard mayDiscard() else { reply(id); return }
                     var result = try document(url)
                     if method == "openSearch" { result["searchFingerprint"] = WorkspaceSearch.fingerprint(result["text"] ?? "") }
                     reply(id,result)
@@ -315,6 +398,7 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
                     url = panel.url; copyImages = current != nil && copy.state == .on
                 }
                 guard let url else { reply(id); return }
+                try owner.checkTarget(url,except:self)
                 let changedDirectory = current.map { $0.deletingLastPathComponent().resolvingSymlinksInPath() != url.deletingLastPathComponent().resolvingSymlinksInPath() } ?? false
                 let status: String
                 if copyImages && changedDirectory, let current {
@@ -342,27 +426,23 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
                 guard paths.allSatisfy({ $0.hasPrefix(prefix) && URL(fileURLWithPath:$0).standardizedFileURL.path == $0 }) else {
                     reply(id,error:"目录展开记录包含无效路径。"); return
                 }
-                UserDefaults.standard.set(["root":root,"paths":paths],forKey:"workspaceExpansion")
+                session.expanded = paths
                 reply(id,true)
             case "restoreWorkspace":
-                guard let path = UserDefaults.standard.string(forKey:"lastWorkspacePath"),
-                      path.hasPrefix("/"), path.rangeOfCharacter(from:.controlCharacters) == nil else { reply(id); return }
+                guard let path = session.workspace, path.hasPrefix("/"), path.rangeOfCharacter(from:.controlCharacters) == nil else { reply(id); return }
                 var result = try workspace.select(URL(fileURLWithPath:path))
-                if let saved = UserDefaults.standard.dictionary(forKey:"workspaceExpansion"),
-                   saved["root"] as? String == workspace.root?.path, let paths = saved["paths"] as? [String] {
-                    result["expanded"] = paths
-                }
+                result["expanded"] = session.expanded
                 updateWatches(); reply(id,result)
             case "closeWorkspace":
-                UserDefaults.standard.removeObject(forKey:"lastWorkspacePath")
-                UserDefaults.standard.removeObject(forKey:"workspaceExpansion")
+                session.workspace = nil
+                session.expanded = []
                 workspace.close(); updateWatches(force:true); reply(id,true)
             case "folder":
                 let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false
                 guard panel.runModal() == .OK, let url = panel.url else { reply(id); return }
                 let result = try workspace.select(url)
-                UserDefaults.standard.set(workspace.root!.path,forKey:"lastWorkspacePath")
-                UserDefaults.standard.removeObject(forKey:"workspaceExpansion")
+                session.workspace = workspace.root?.path
+                session.expanded = []
                 updateWatches(); reply(id,result)
             case "createDocument", "createFolder":
                 guard let root = workspace.root else { reply(id,error:"请先打开工作空间文件夹。"); return }
@@ -389,10 +469,10 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
                 guard let path = args.first as? String else { reply(id,error:"缺少文件夹路径"); return }
                 let result = try workspace.list(path); updateWatches(); reply(id,result)
             case "searchWorkspace":
-                guard let root = workspace.root, let query = args.first as? String, (args.count == 2 || args.count == 3), let matchCase = args[1] as? Bool else { reply(id,error:"请先打开工作空间并输入搜索文本。"); return }
+                guard let root = workspace.root, let query = args.first as? String, (2...4).contains(args.count), let matchCase = args[1] as? Bool else { reply(id,error:"请先打开工作空间并输入搜索文本。"); return }
                 DispatchQueue.global(qos:.userInitiated).async {
                     do {
-                        let result = try WorkspaceSearch.search(root:root,query:query,caseSensitive:matchCase,wholeWord:args.count > 2 && args[2] as? Bool == true)
+                        let result = try WorkspaceSearch.search(root:root,query:query,caseSensitive:matchCase,wholeWord:args.count > 2 && args[2] as? Bool == true,regex:args.count > 3 && args[3] as? Bool == true)
                         DispatchQueue.main.async { self.reply(id,result) }
                     } catch {
                         DispatchQueue.main.async { self.reply(id,error:error.localizedDescription) }
@@ -453,6 +533,7 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
                 panel.message = "选择目标目录；引用图片将复制，原附件保留。其他相对链接不会自动更新。"; panel.prompt = "移动到此处"
                 guard panel.runModal() == .OK, let directory = panel.url else { reply(id); return }
                 let target = directory.appendingPathComponent(current.lastPathComponent)
+                try owner.checkTarget(target,except:self)
                 let status = try store.move(to:target,sources:sources)
                 remember(target,replacing:FileManager.default.fileExists(atPath:current.path) ? nil : current)
                 images.setDocument(store.current); updateWatches(force:true); window.title = target.lastPathComponent
@@ -476,6 +557,7 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
                 chooser.message = "选择工作空间内要操作的子目录"; chooser.prompt = "选择目录"
                 guard chooser.runModal() == .OK, let chosen = chooser.url else { reply(id); return }
                 let source = try workspace.operationTarget(chosen.path)
+                try owner.checkDirectory(source,except:self)
                 let affected = current.map { $0.path.hasPrefix(source.path + "/") } ?? false
                 var target: URL?
                 var operationWarning = ""
@@ -515,30 +597,22 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
                     else { remember(store.current!) }
                     images.setDocument(store.current); window.title = store.current?.lastPathComponent ?? "未命名.md"
                 }
-                UserDefaults.standard.removeObject(forKey:"workspaceExpansion"); updateWatches(force:true)
+                session.expanded = []; updateWatches(force:true)
                 var result = payload(store.savedText); result["operationStatus"] = method == "trashFolder" ? "目录已移到废纸篓；请核对其他文档的链接。" : "目录操作已完成；请核对跨目录链接。" + operationWarning; reply(id,result)
             case "replaceWorkspace":
-                guard let root = workspace.root, !dirty, store.externalState() == "unchanged", args.count == 3, let query = args[0] as? String, let replacement = args[1] as? String, let matchCase = args[2] as? Bool else { throw ImageAssets.failure("请先保存当前文档并选择工作空间。") }
-                let plan = try WorkspaceReplacement(root:root,query:query,replacement:replacement,caseSensitive:matchCase)
-                guard !plan.entries.isEmpty else { reply(id,["status":"没有需要替换的内容"]); return }
-                let panel = NSAlert(); panel.messageText = "替换工作空间中的普通文本？"
-                panel.informativeText = "\(plan.entries.count) 个文件，\(plan.count) 处。旧版本会进入文档历史。此操作不是多文件原子事务；中途失败会报告已完成文件。\n" + plan.entries.prefix(8).map { String($0.url.path.dropFirst(root.path.count + 1)) }.joined(separator:"\n") + (plan.entries.count > 8 ? "\n另有 \(plan.entries.count - 8) 个文件" : "")
-                panel.addButton(withTitle:"取消"); panel.addButton(withTitle:"替换并备份")
-                guard panel.runModal() == .alertSecondButtonReturn else { reply(id); return }
-                let completed: [String]
-                do { completed = try plan.apply(historyRoot:store.recoveryDirectory) }
-                catch {
-                    let report = NSAlert(); report.messageText = "跨文件替换未全部完成"
-                    let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:520,height:240)); scroll.hasVerticalScroller = true
-                    let text = NSTextView(frame:NSRect(x:0,y:0,width:500,height:240)); text.isEditable = false; text.string = error.localizedDescription
-                    text.isVerticallyResizable = true; text.textContainer?.widthTracksTextView = true; scroll.documentView = text
-                    report.accessoryView = scroll; report.addButton(withTitle:"关闭"); report.runModal()
-                    throw error
+                guard let root = workspace.root, (3...5).contains(args.count), !dirty, store.externalState() == "unchanged",
+                      let query = args[0] as? String, let replacement = args[1] as? String, let matchCase = args[2] as? Bool else { throw ImageAssets.failure("请先保存当前文档并选择工作空间。") }
+                let whole = args.count > 3 && args[3] as? Bool == true, regex = args.count > 4 && args[4] as? Bool == true
+                let token = images.token
+                Task { @MainActor in
+                    do {
+                        let plan = try await Task.detached(priority:.userInitiated) {
+                            try WorkspaceReplacement(root:root,query:query,replacement:replacement,caseSensitive:matchCase,wholeWord:whole,regex:regex)
+                        }.value
+                        let result = try confirmReplacement(plan,root:root,token:token,regex:regex,whole:whole)
+                        reply(id,result as Any? ?? NSNull())
+                    } catch { reply(id,error:error.localizedDescription) }
                 }
-                var result: [String:Any] = ["status":"已替换 \(completed.count) 个文件；旧内容可从文档历史恢复。"]
-                if let current, completed.contains(current.path) { result["document"] = try document(current) }
-                updateWatches(force:true); reply(id,result)
-
             case "fileState":
                 reply(id,["path":current?.path ?? "", "state":store.externalState()])
             case "reload":
@@ -554,38 +628,78 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
                 panel.accessoryView = input; panel.addButton(withTitle:"重命名"); panel.addButton(withTitle:"取消")
                 panel.window.initialFirstResponder = input
                 guard panel.runModal() == .alertFirstButtonReturn else { reply(id); return }
+                try owner.checkTarget(current.deletingLastPathComponent().appendingPathComponent(input.stringValue),except:self)
                 let renamed = try store.rename(input.stringValue)
                 remember(renamed,replacing:current)
                 images.setDocument(renamed); updateWatches(force:true); window.title = renamed.lastPathComponent
                 var result = payload(store.savedText)
                 if let warning = store.historyWarning { result["recentWarning"] = [result["recentWarning"],warning].compactMap { $0 }.joined(separator:"；") }
                 reply(id,result)
-            case "pdf", "print":
-                guard pendingPrint == nil else { reply(id,error:"已有打印操作正在进行。"); return }
-                let info = NSPrintInfo.shared.copy() as! NSPrintInfo
-                info.horizontalPagination = .fit
-                info.verticalPagination = .automatic
-                info.isVerticallyCentered = false
+            case "fontFamilies": reply(id,NSFontManager.shared.availableFontFamilies.sorted())
+            case "exportImage":
+                guard args.count == 2, let source = args[0] as? String, let token = args[1] as? String else { throw ImageAssets.failure("缺少图片文档标识。") }
+                reply(id,try DocumentExport.image(source,assets:images,token:token))
+            case "exportFile", "png":
+                let format = method == "png" ? "png" : args.first as? String ?? ""
+                guard ["png","html","docx"].contains(format) else { throw ImageAssets.failure("不支持的导出格式。") }
+                if format == "docx", chosenPandoc == nil, DocumentExport.pandoc == nil {
+                    let choose = NSOpenPanel(); choose.title = "选择已安装的 Pandoc"
+                    choose.message = "Word 导出需要可信的 pandoc 可执行文件（支持 --sandbox）。本次运行将使用你选择的程序。"
+                    choose.canChooseDirectories = false; choose.allowsMultipleSelection = false
+                    guard choose.runModal() == .OK, let tool = choose.url else { reply(id,false); return }
+                    guard tool.lastPathComponent == "pandoc", FileManager.default.isExecutableFile(atPath:tool.path) else { throw ImageAssets.failure("请选择名为 pandoc 的可执行文件。") }
+                    chosenPandoc = tool
+                }
+                let executable = chosenPandoc ?? DocumentExport.pandoc
+                let panel = NSSavePanel(); panel.allowedFileTypes = [format]
+                panel.nameFieldStringValue = (current?.deletingPathExtension().lastPathComponent ?? "未命名") + "." + format
+                guard panel.runModal() == .OK, let url = panel.url else { reply(id,false); return }
+                guard url.pathExtension.lowercased() == format else { throw ImageAssets.failure("导出扩展名不匹配。") }
+                if format == "png" {
+                    guard let rect = args.first as? [String:Double], let x = rect["x"], let y = rect["y"], let width = rect["width"], let height = rect["height"],
+                          width > 0, height > 0, width <= 16384, height <= 16384, width * height <= 24_000_000 else { throw ImageAssets.failure("PNG 尺寸超过限制，请使用 PDF。") }
+                    let config = WKPDFConfiguration(); config.rect = CGRect(x:x,y:y,width:ceil(width),height:ceil(height))
+                    web.createPDF(configuration:config) { result in
+                        do { try DocumentExport.png(result.get()).write(to:url,options:.atomic); self.reply(id,true) }
+                        catch { self.reply(id,error:error.localizedDescription) }
+                    }
+                } else {
+                    guard args.count == 2, let html = args[1] as? String, html.utf8.count < 80*1024*1024 else { throw ImageAssets.failure("导出内容过大。") }
+                    DispatchQueue.global(qos:.userInitiated).async {
+                        do {
+                            let data = try format == "html" ? Data(html.utf8) : DocumentExport.word(html:html,executable:executable!)
+                            try data.write(to:url,options:.atomic); DispatchQueue.main.async { self.reply(id,true) }
+                        } catch { DispatchQueue.main.async { self.reply(id,error:error.localizedDescription) } }
+                    }
+                }
+            case "pdfPaper", "pdf":
+                let options = preferences.load()
+                var size = NSPrintInfo.shared.paperSize
+                switch options["paper"] as? String {
+                case "A4": size = CGSize(width:595.28,height:841.89)
+                case "Letter": size = CGSize(width:612,height:792)
+                default: break
+                }
+                if method == "pdfPaper" { reply(id,["width":size.width,"height":size.height]); return }
+                guard let plan = args.first as? [String:Any] else { throw ImageAssets.failure("缺少 PDF 分页信息。") }
                 let title = current?.deletingPathExtension().lastPathComponent ?? "未命名"
-                var destination: URL?
-                if method == "pdf" {
-                    let panel = NSSavePanel(); panel.allowedFileTypes = ["pdf"]; panel.nameFieldStringValue = title + ".pdf"
-                    guard panel.runModal() == .OK, let url = panel.url else { reply(id,false); return }
-                    destination = url
+                let panel = NSSavePanel(); panel.allowedFileTypes = ["pdf"]; panel.nameFieldStringValue = title + ".pdf"
+                guard panel.runModal() == .OK, let url = panel.url else { reply(id,false); return }
+                Task { @MainActor in
+                    do {
+                        try await DocumentExport.writePDF(web:web,plan:plan,paper:size,title:options["pdfHeader"] as? Bool == true ? title : nil,footer:options["pdfFooter"] as? Bool == true,to:url)
+                        reply(id,true)
+                    } catch { reply(id,error:error.localizedDescription) }
                 }
-                // Render to a unique temporary file before replacing any existing PDF.
-                let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
-                if destination != nil {
-                    info.jobDisposition = .save
-                    info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = temporary
-                }
+            case "print":
+                guard printRequest == nil else { reply(id,error:"已有打印操作正在进行。"); return }
+                let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+                info.horizontalPagination = .fit; info.verticalPagination = .automatic; info.isVerticallyCentered = false
                 let operation = web.printOperation(with:info)
-                // WebKit can supply a zero-sized printing view, yielding blank PDF pages.
                 operation.view?.frame = web.bounds
-                operation.jobTitle = title
-                operation.showsPrintPanel = destination == nil
-                operation.canSpawnSeparateThread = true
-                pendingPrint = (id,destination,temporary)
+                operation.jobTitle = current?.deletingPathExtension().lastPathComponent ?? "未命名"
+                operation.showsPrintPanel = true; operation.canSpawnSeparateThread = true
+                printRequest = id
                 operation.runModal(for:window,delegate:self,didRun:#selector(printFinished(_:success:contextInfo:)),contextInfo:nil)
             default: reply(id,error:"未知操作")
             }
@@ -593,7 +707,7 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
     }
 }
 let app = NSApplication.shared
-let delegate = EditorApp()
+let delegate = DesktopApp()
 app.delegate = delegate
 app.setActivationPolicy(.regular)
 app.run()

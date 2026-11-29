@@ -1,6 +1,9 @@
+import { createExport, pdfPages } from './export-document.js';
+import { themeColors } from './theme.js';
 import { sizedImageRemark, sizedImageSpec } from './image-size.js';
 import { extensionPlugin, tocTextHandler, insertExtension } from './extensions.js';
 import { extensionPreviews, waitForDiagrams } from './diagram-preview.js';
+import { capturePosition } from './window-position.js';
 import { createSelectionMap } from './mode-selection.js';
 import { runFormatting } from './formatting.js';
 import { Slice, Fragment } from '@milkdown/kit/prose/model';
@@ -32,13 +35,13 @@ import './style.css';
 const $ = id => document.getElementById(id);
 const api = window.desktop;
 const fileTree = createFileTree($('files'), { list: path => api.listFolder(path), saveExpanded: (root, paths) => api.saveWorkspaceExpansion(root, paths), open: path => action('open', path), report: text => { $('status').textContent = text; } });
-const workspaceSearch = createWorkspaceSearch({ panel: $('workspace-search'), query: $('workspace-query'), matchCase: $('workspace-case'), wholeWord: $('workspace-whole'), run: $('workspace-run'), close: $('workspace-close'), summary: $('workspace-summary'), results: $('workspace-results') }, { search: (query, matchCase, wholeWord) => api.searchWorkspace(query, matchCase, wholeWord), open: row => action('openSearch', row) });
+const workspaceSearch = createWorkspaceSearch({ panel: $('workspace-search'), query: $('workspace-query'), matchCase: $('workspace-case'), wholeWord: $('workspace-whole'), regex: $('workspace-regex'), replacement: $('workspace-replacement'), run: $('workspace-run'), close: $('workspace-close'), summary: $('workspace-summary'), results: $('workspace-results') }, { search: (query, matchCase, wholeWord, regex) => api.searchWorkspace(query, matchCase, wholeWord, regex), open: row => action('openSearch', row) });
 const protection = document.createElement('div');
 protection.id = 'protection'; protection.setAttribute('role', 'status');
 protection.style.cssText = 'padding:12px 20px;background:#fff0ce;color:#654300;font-size:13px;line-height:1.6';
 protection.hidden = true; $('editor').before(protection);
-let editorRaw, imageToken, importing = false, composing = false, sourceSearchIndex = 0;
-let documentRevision = 0;
+let originalRichState, editorRaw, imageToken, importing = false, composing = false, sourceSearchIndex = 0;
+let documentRevision = 0, positionFrame = 0, outlineTimer = 0;
 let currentPath, workspacePath, pendingFilesChange = false, checkingFiles = false;
 document.addEventListener('compositionstart', () => { composing = true; }, true);
 document.addEventListener('compositionend', () => { composing = false; }, true);
@@ -61,7 +64,8 @@ crepe.editor.use($prose(() => new Plugin({
   props: { decorations: state => document.body.classList.contains('focus') ? focusDecorations(state) : null },
   view: () => ({ update(view, previous) {
     if (!loading && !sourceMode && !view.state.doc.eq(previous.doc)) {
-      raw = crepe.getMarkdown(); editorRaw = raw; refresh();
+      raw = originalRichState && view.state.doc.eq(originalRichState.doc) ? originalRichState.text : crepe.getMarkdown();
+      editorRaw = raw; refresh();
     }
   } })
 })));
@@ -87,9 +91,13 @@ crepe.editor.use($prose(() => typewriterPlugin(document.querySelector('main'), (
 crepe.editor.use($prose(inlineMarkers));
 crepe.editor.use($prose(extensionPlugin)).use($prose(extensionPreviews));
 await crepe.create();
+originalRichState = {doc:editorView().state.doc,text:raw};
 editorRaw = raw;
 loading = false;
 const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+for (const family of await (api?.fontFamilies?.() || [])) {
+  $('pref-fontFamily').add(new Option(family, family));
+}
 const settings = createWritingSettings({
   read: () => api ? api.preferences() : Promise.resolve({ ...defaultWritingSettings }),
   write: value => api ? api.savePreferences(value) : Promise.resolve(value),
@@ -102,13 +110,17 @@ function applyWritingSettings(value) {
   document.body.classList.toggle('typewriter', value.typewriter);
   const fonts = { system: "-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif", serif: "'Songti SC', Georgia, serif", mono: 'ui-monospace, Menlo, monospace' };
   const style = document.documentElement.style;
-  style.setProperty('--writing-font', fonts[value.fontFamily]);
+  style.setProperty('--writing-font', fonts[value.fontFamily] || CSS.escape(value.fontFamily) + ', -apple-system, sans-serif');
+  let colors = {};
+  try { colors = themeColors(value.themeCSS); }
+  catch (error) { $('settings-status').textContent = error.message; }
+  for (const key of ['paper','ink','accent']) style.setProperty('--rea-' + key, colors[key] || '');
   style.setProperty('--writing-size', `${value.fontSize}px`);
   style.setProperty('--writing-line-height', value.lineHeight);
   style.setProperty('--writing-width', `${value.contentWidth}px`);
   for (const key of Object.keys(defaultWritingSettings)) {
     const field = $('pref-' + key);
-    if (key === 'typewriter') field.checked = value[key]; else field.value = value[key];
+    if (typeof defaultWritingSettings[key] === 'boolean') field.checked = value[key]; else field.value = value[key];
   }
   $('typewriter-toggle').setAttribute('aria-pressed', String(value.typewriter));
   updateSourceCaret();
@@ -116,34 +128,41 @@ function applyWritingSettings(value) {
 }
 systemTheme.addEventListener('change', () => applyWritingSettings(settings.value));
 await settings.load();
-for (const field of $('preferences').querySelectorAll('select,input')) field.onchange = async () => {
+window.__nativeRefreshSettings = () => settings.load();
+for (const field of $('preferences').querySelectorAll('select,input,textarea')) field.onchange = async () => {
   const value = {};
   for (const [key, initial] of Object.entries(defaultWritingSettings)) {
     const input = $('pref-' + key);
     value[key] = typeof initial === 'boolean' ? input.checked : typeof initial === 'number' ? Number(input.value) : input.value;
   }
-  const controls = $('preferences').querySelectorAll('select,input,button');
+  try { themeColors(value.themeCSS); } catch (error) { $('settings-status').textContent = error.message; return; }
+  const controls = $('preferences').querySelectorAll('select,input,textarea,button');
   controls.forEach(control => { control.disabled = true; });
   if (await settings.change(value)) $('settings-status').textContent = '设置已保存';
   else applyWritingSettings(settings.value);
   controls.forEach(control => { control.disabled = false; });
 };
 $('preferences').addEventListener('close', () => focusEditor());
-function refresh(syncDraft = true) {
+function refresh(syncDraft = true, deferOutline = false) {
   renderSearch();
   const dirty = raw !== saved;
-  $('status').textContent = dirty ? '尚未保存' : '无未保存修改';
+  const status = dirty ? '尚未保存' : '无未保存修改';
+  if ($('status').textContent !== status) $('status').textContent = status;
   $('title').textContent = name + (dirty ? ' •' : '');
   document.title = `${name}${dirty ? ' •' : ''} — REA Markdown`;
   try {
-    Promise.resolve(syncDraft ? api?.dirty(dirty, raw) : undefined).catch(error => {
+    Promise.resolve(syncDraft ? api?.dirty(dirty, raw, imageToken) : undefined).catch(error => {
       $('status').textContent = `恢复副本更新失败：${error.message || error}`;
     });
   } catch (error) { $('status').textContent = `恢复副本更新失败：${error.message || error}`; }
   $('count').textContent = `${raw.replace(/\s/g, '').length} 字符 · ${raw.split('\n').length} 行`;
-  renderOutline();
+  if (deferOutline) {
+    clearTimeout(outlineTimer);
+    outlineTimer = setTimeout(renderOutline, 150);
+  } else renderOutline();
 }
 function renderOutline() {
+  clearTimeout(outlineTimer); outlineTimer = 0;
   if (loading) return;
   const source = $('source'), view = editorView();
   let headings = [];
@@ -160,7 +179,7 @@ function renderOutline() {
     button.textContent = heading.title || '无标题';
     button.style.paddingLeft = `${12 + (heading.level - 1) * 12}px`;
     button.onclick = () => {
-      if (composing || busy || loading) return;
+      if (composing || busy || loading || outlineTimer) return;
       if (sourceMode) {
         revealSourceHeading(source, heading.from, heading.to);
       } else {
@@ -184,6 +203,7 @@ function checkProtection() {
 }
 function showMode() {
   $('source').hidden = !sourceMode; $('editor').hidden = sourceMode;
+  $('mode').setAttribute('aria-pressed',String(sourceMode));
   $('mode').textContent = sourceMode ? '排版' : '源码';
   document.body.classList.toggle('typewriter', settings.value.typewriter);
   $('typewriter-toggle').setAttribute('aria-pressed', String(settings.value.typewriter));
@@ -199,10 +219,26 @@ async function load(doc) {
   // Every newly opened document starts with a separate undo history.
   crepe.editor.action(replaceAll('', true));
   crepe.editor.action(replaceAll(protectedSource ? '' : raw, true));
+  originalRichState = protectedSource ? null : {doc:editorView().state.doc,text:raw};
   editorRaw = protectedSource ? null : raw;
   $('source').value = raw;
+  const position = doc.viewPosition ? JSON.parse(doc.viewPosition) : null;
+  if (position) sourceMode = position.source;
   if (protectedSource) sourceMode = true;
   showMode(); loading = false; refresh();
+  if (position && position.source === sourceMode) {
+    const source = $('source'), view = editorView();
+    if (sourceMode) {
+      source.setSelectionRange(Math.min(position.anchor,position.head),Math.max(position.anchor,position.head),position.head < position.anchor ? 'backward' : 'forward');
+      source.focus({preventScroll:true}); source.scrollTop = position.scroll;
+    } else {
+      const max = view.state.doc.content.size;
+      view.dispatch(view.state.tr.setSelection(TextSelection.between(
+        view.state.doc.resolve(Math.min(position.anchor,max)),view.state.doc.resolve(Math.min(position.head,max))
+      )).setMeta('addToHistory',false));
+      view.focus(); document.querySelector('main').scrollTop = position.scroll;
+    }
+  }
   $('status').textContent = (raw !== saved ? '已恢复未保存内容，请检查后保存' : (protectedSource ? '已载入 · 源码保护' : '已载入')) + (doc.recentWarning ? '；' + doc.recentWarning : '');
 }
 function selectionMap() {
@@ -225,7 +261,7 @@ async function toggleSource() {
         const parsed = crepe.editor.action(ctx => ctx.get(parserCtx)(raw));
         view.dispatch(closeHistory(view.state.tr.replaceWith(0, view.state.doc.content.size, parsed.content)));
         view.dispatch(closeHistory(view.state.tr).setMeta('addToHistory', false));
-        editorRaw = raw;
+        originalRichState = {doc:view.state.doc,text:raw}; editorRaw = raw;
       } finally { loading = false; }
     }
     selection = selectionMap()?.toRichSelection(anchor, head);
@@ -252,7 +288,7 @@ function sourceText() {
   const value = $('source').value;
   return saved.includes('\r\n') && !saved.replace(/\r\n/g, '').includes('\n') ? value.replace(/\n/g, '\r\n') : value;
 }
-$('source').addEventListener('input', () => { raw = sourceText(); refresh(); });
+$('source').addEventListener('input', () => { raw = sourceText(); refresh(true, true); });
 for (const kind of ['paste', 'drop']) $('source').addEventListener(kind, event => {
   const files = (event.clipboardData || event.dataTransfer)?.files;
   if (files?.length) {
@@ -264,12 +300,17 @@ async function action(kind, file) {
   if ($('preferences').open && !['preferences', 'closePreferences', 'resetPreferences'].includes(kind)) return;
   if (importing) { $('status').textContent = '图片正在导入，请稍后再操作'; return; }
   if (busy) return;
-  if (composing && (kind.startsWith('extension') || kind.startsWith('format') || ['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','attachmentFolder','documentHistory','replaceWorkspace','imageSize','copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
+  if (composing && (kind.startsWith('extension') || kind.startsWith('format') || ['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','attachmentFolder','documentHistory','replaceWorkspace','imageSize','copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'html', 'png', 'docx', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
     $('status').textContent = '请先完成当前输入法候选字，再执行操作'; return;
   }
   busy = true;
   try {
-    if (kind === 'source') await toggleSource();
+    if (kind === 'focusEditor' || kind === 'focusNavigation') {
+      if (composing) return;
+      if (kind === 'focusEditor') focusEditor();
+      else (document.querySelector('#files [aria-current="page"]') || document.querySelector('[data-action="folder"]')).focus();
+    }
+    else if (kind === 'source') await toggleSource();
     else if (['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','documentHistory'].includes(kind)) {
       if (raw !== saved) { $('status').textContent = '请先保存当前修改，再执行文件操作'; return; }
       const plan = kind === 'moveDocument' ? imageTransferPlan(raw, text => crepe.editor.action(ctx => ctx.get(remarkCtx).parse(text))) : undefined;
@@ -288,8 +329,7 @@ async function action(kind, file) {
     else if (kind === 'attachmentFolder') { if (await api.attachmentFolder()) $('status').textContent = '附件目录设置已保存；已有图片保持原路径'; }
     else if (kind === 'replaceWorkspace') {
       if (raw !== saved) { $('status').textContent = '请先保存当前修改'; return; }
-      if ($('workspace-whole').checked) { $('status').textContent = '跨文件替换目前按普通文本匹配，请取消全词选项后预览'; return; }
-      const result = await api.replaceWorkspace($('workspace-query').value, $('workspace-replacement').value, $('workspace-case').checked);
+      const result = await api.replaceWorkspace($('workspace-query').value, $('workspace-replacement').value, $('workspace-case').checked, $('workspace-whole').checked, $('workspace-regex').checked);
       if (result) { if (result.document) await load(result.document); workspaceSearch.changed(); $('status').textContent = result.status; }
     }
     else if (kind === 'frontMatter') {
@@ -319,6 +359,7 @@ async function action(kind, file) {
     else if (kind === 'focus') {
       if (sourceMode) { $('status').textContent = '段落专注用于排版模式，请先切换到排版'; return; }
       document.body.classList.toggle('focus');
+      document.querySelector('[data-action="focus"]').setAttribute('aria-pressed',String(document.body.classList.contains('focus')));
       crepe.editor.action(ctx => { const view = ctx.get(editorViewCtx); view.dispatch(view.state.tr); view.focus(); });
       $('status').textContent = document.body.classList.contains('focus') ? '段落专注已开启' : '段落专注已关闭';
     }
@@ -446,18 +487,30 @@ async function action(kind, file) {
       $('status').textContent = '工作空间已关闭';
     } else if (kind === 'refreshFolder') await fileTree.refresh();
     else if (kind === 'revealFile') await fileTree.reveal();
-    else if (kind === 'pdf' || kind === 'print') {
-      const output = kind === 'print' ? '打印' : 'PDF 导出';
-      if (sourceMode && !(await toggleSource())) { $('status').textContent = `源码保护文档暂不支持排版${output}`; return; }
-      const focused = document.body.classList.contains('focus');
-      await waitForDiagrams();
-      if (focused) document.body.classList.toggle('focus');
-      document.body.classList.add('exporting');
+    else if (['html','png','docx','pdf','print'].includes(kind)) {
+      const wasSource = sourceMode;
+      if (sourceMode && !(await toggleSource())) { $('status').textContent = '源码保护文档暂不支持排版导出或打印'; return; }
+      let article, sheet, message;
+      const active = document.activeElement;
       try {
-        if (kind === 'print') $('status').textContent = await api.print() ? '打印操作已完成' : '已取消打印';
-        else $('status').textContent = await api.pdf() ? 'PDF 已导出' : '已取消导出';
+        await waitForDiagrams();
+        const output = await createExport(editorView(), name, src => ['pdf','print'].includes(kind) ? imageURL(src, imageToken) : api.exportImage(src, imageToken), kind);
+        article = output.article;
+        if (['pdf','png','print'].includes(kind)) {
+          sheet = document.createElement('style'); sheet.textContent = output.css;
+          document.head.append(sheet); document.body.append(article); document.body.classList.add('exporting');
+          await Promise.all([...article.querySelectorAll('img')].map(img => img.decode()));
+          await document.fonts.ready;
+        }
+        const result = kind === 'html' || kind === 'docx' ? await api.exportFile(kind, output.html)
+          : kind === 'png' ? await api.png(article.getBoundingClientRect().toJSON())
+          : kind === 'pdf' ? await api.pdf(pdfPages(article, await api.pdfPaper())) : await api.print();
+        message = result ? (kind === 'print' ? '打印操作已完成' : kind.toUpperCase() + ' 已导出') : (kind === 'print' ? '已取消打印' : '已取消导出');
+      } finally {
+        article?.remove(); sheet?.remove(); document.body.classList.remove('exporting');
+        if (wasSource) await toggleSource(); else active?.focus({ preventScroll: true });
       }
-      finally { document.body.classList.remove('exporting'); if (focused) document.body.classList.toggle('focus'); }
+      $('status').textContent = message;
     }
   } catch (error) { $('status').textContent = error.message; }
   finally { busy = false; if (pendingFilesChange) void checkFiles(); }
@@ -546,6 +599,36 @@ $('findbar').onkeydown = event => {
   else if (event.key === 'Enter' && event.target === $('query')) { event.preventDefault(); action(event.shiftKey ? 'findPrevious' : 'findNext'); }
   else if (event.key === 'Enter' && event.target === $('replacement')) { event.preventDefault(); action('replaceOne'); }
 };
+let resumeFocus;
+window.__nativeCloseState = () => {
+  if (busy || loading || composing || importing) return null;
+  const position = capturePosition(sourceMode,$('source'),editorView(),document.querySelector('main'));
+  const dirty = raw !== saved;
+  const result = {path:currentPath || '',dirty,position};
+  if (dirty) result.text = raw;
+  resumeFocus = document.activeElement;
+  document.body.inert = true;
+  return result;
+};
+window.__nativeResumeEditing = () => {
+  if (!document.body.inert) return;
+  document.body.inert = false;
+  resumeFocus?.focus({preventScroll:true});
+};
+function recordPosition() {
+  if (document.body.inert || !api?.viewPosition || positionFrame || !currentPath || loading) return;
+  positionFrame = requestAnimationFrame(() => {
+    positionFrame = 0;
+    if (!document.body.inert && currentPath && !loading && !composing && !document.body.classList.contains('exporting')) {
+      const value = capturePosition(sourceMode, $('source'), editorView(), document.querySelector('main'));
+      api.viewPosition(currentPath,imageToken,value).catch(error => { $('status').textContent = '记录编辑位置失败：' + error.message; });
+    }
+  });
+}
+for (const event of ['selectionchange','select','scroll','keyup','pointerup','focusout']) document.addEventListener(event,recordPosition,true);
+const editorDOM = editorView().dom;
+editorDOM.setAttribute('role','textbox'); editorDOM.setAttribute('aria-label','排版正文');
+editorDOM.setAttribute('aria-multiline','true');
 api?.onAction(action);
 api?.onDocument(doc => load(doc));
 async function checkFiles() {
