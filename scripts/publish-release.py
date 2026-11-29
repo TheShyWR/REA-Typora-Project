@@ -12,7 +12,11 @@ ROOT = Path('.release-input')
 
 
 def run(*args, **options):
-    return subprocess.run(args, check=True, **options)
+    outcome = subprocess.run(args, stderr=subprocess.PIPE, **options)
+    if outcome.returncode:
+        detail = outcome.stderr.decode(errors='replace').strip()[-1500:]
+        raise RuntimeError(' '.join(args[:4]) + f' exited {outcome.returncode}: ' + detail)
+    return outcome
 
 
 def gh_json(*args):
@@ -30,12 +34,22 @@ def get_release(tag):
     return next((r for page in releases for r in page if r['tag_name']==tag),None)
 
 
-def verify(tag, expected):
+def metadata(endpoint, **options):
+    return json.loads(run('gh','api',endpoint,*options.pop('flags',[]),stdout=subprocess.PIPE,**options).stdout)
+
+
+def verify(release_id, expected):
+    base = f'repos/{os.environ["GITHUB_REPOSITORY"]}/releases'
+    assets = gh_json('api',f'{base}/{release_id}/assets?per_page=100')
+    if {a['name'] for a in assets} != set(expected):
+        raise ValueError('Unexpected remote asset inventory for release '+str(release_id))
     with tempfile.TemporaryDirectory() as tmp:
-        run('gh','release','download',tag,'--dir',tmp)
-        remote = {p.name:digest(p) for p in Path(tmp).iterdir()}
-        if remote != expected:
-            raise ValueError('Downloaded assets differ: '+tag)
+        for asset in assets:
+            local = Path(tmp)/asset['name']
+            with local.open('wb') as dest:
+                run('gh','api','-H','Accept: application/octet-stream',f"{base}/assets/{asset['id']}",stdout=dest)
+            if digest(local) != expected[asset['name']]:
+                raise ValueError('Remote download mismatch: '+asset['name'])
 
 
 def publish(item):
@@ -57,14 +71,16 @@ def publish(item):
         expected[check.name] = digest(check)
     if not expected:
         raise ValueError('No packages for '+tag)
+    print("Preparing:",tag,flush=True)
     release = get_release(tag)
     if release and not release['draft']:
-        verify(tag,expected)
+        verify(release["id"],expected)
         print('Existing release verified:',tag,flush=True)
         return
     if not release:
-        run('gh','release','create',tag,'--verify-tag','--draft','--title',item['title'],'--notes-file','-',input=item['notes'].encode())
-        release = get_release(tag)
+        values = dict(tag_name=tag,target_commitish=actual,name=item['title'],body=item['notes'],draft=True,make_latest='false')
+        release = metadata(f'repos/{os.environ["GITHUB_REPOSITORY"]}/releases',
+                           flags=['--method','POST','--input','-'],input=json.dumps(values).encode())
     if not release or not release['draft']:
         raise ValueError('Expected a draft for '+tag)
     existing = {a['name'] for a in release['assets']}
@@ -73,14 +89,22 @@ def publish(item):
     missing = sorted(expected.keys()-existing)
     if missing:
         run('gh','release','upload',tag,*(str(ROOT/name) for name in missing))
-    verify(tag,expected)
+    verify(release["id"],expected)
     run('gh','release','edit',tag,'--verify-tag','--draft=false','--latest='+str(item['latest']).lower())
-    verify(tag,expected)
+    verify(release["id"],expected)
     with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as summary:
         summary.write(f'- Verified [{tag}](https://github.com/{os.environ["GITHUB_REPOSITORY"]}/releases/tag/{tag}) · {len(expected)} assets\n')
     print('Published and verified:',tag,flush=True)
 
 
 if __name__ == '__main__':
-    for release in json.loads((ROOT/'manifest.json').read_text()):
-        publish(release)
+    try:
+        for release in json.loads((ROOT/'manifest.json').read_text()):
+            publish(release)
+    except Exception as error:
+        message = str(error)
+        token = os.environ.get('GH_TOKEN')
+        if token: message = message.replace(token,'[redacted]')
+        escaped = message.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+        print('::error title=Release publication::'+escaped,flush=True)
+        raise SystemExit(1)
