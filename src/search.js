@@ -27,33 +27,46 @@ export function textMatches(text, query, caseSensitive = false, wholeWord = fals
 }
 
 // Adjacent text nodes may have different marks. Never join across blocks or images.
-export function documentMatches(doc, query, caseSensitive = false, wholeWord = false) {
-  if (!query) return [];
-  const matches = [];
+export function documentRuns(doc) {
+  const runs = [];
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return;
-    let text = '', start = pos + 1;
-    const flush = () => {
-      matches.push(...textMatches(text, query, caseSensitive, wholeWord).map(match => ({ from: start + match.from, to: start + match.to })));
-      text = '';
-    };
+    let start = pos + 1, text = '';
     node.forEach((child, offset) => {
-      if (child.isText) { if (!text) start = pos + 1 + offset; text += child.text; }
-      else flush();
+      if (child.isText) {
+        if (!text) start = pos + 1 + offset;
+        text += child.text;
+      } else {
+        if (text) runs.push({ start, text });
+        text = '';
+      }
     });
-    flush(); return false;
+    if (text || !node.content.size) runs.push({ start, text });
+    return false;
   });
-  return matches;
+  return runs;
+}
+
+export function documentMatches(doc, query, caseSensitive = false, wholeWord = false) {
+  if (!query) return [];
+  return documentRuns(doc).flatMap(({ text, start }) =>
+    textMatches(text, query, caseSensitive, wholeWord).map(({ from, to }) => ({ from: start + from, to: start + to })));
 }
 
 export function replaceTextMatches(text, matches, replacement) {
-  for (const match of [...matches].reverse()) text = text.slice(0, match.from) + replacement + text.slice(match.to);
-  return text;
+  const parts = [];
+  let cursor = 0;
+  for (const match of matches) {
+    parts.push(text.slice(cursor, match.from), match.value ?? replacement);
+    cursor = match.to;
+  }
+  parts.push(text.slice(cursor));
+  return parts.join('');
 }
 
 export function replaceDocumentMatches(state, matches, replacement) {
   const tr = state.tr;
-  for (const match of [...matches].reverse()) tr.insertText(replacement, match.from, match.to);
+  for (const match of [...matches].reverse()) tr.insertText(match.value ?? replacement, match.from, match.to);
   return tr;
 }
 
@@ -67,7 +80,8 @@ export function searchPlugin(changed) {
         const update = tr.getMeta(searchKey);
         if (!update && !tr.docChanged) return previous;
         const next = { ...previous, ...update };
-        next.matches = documentMatches(tr.doc, next.query, next.caseSensitive, next.wholeWord);
+        if (update?.matches) next.matches = update.matches;
+        else if (tr.docChanged || update?.query !== undefined) next.matches = documentMatches(tr.doc, next.query, next.caseSensitive, next.wholeWord);
         next.index = Math.max(0, Math.min(next.index, next.matches.length - 1));
         return next;
       }

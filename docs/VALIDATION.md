@@ -2,7 +2,7 @@
 
 ## 验证入口
 
-当前版本为 0.29.1；以下每个版本章节是该次验收记录，不代表本轮文档收尾重新执行了全部实机操作。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
+当前版本为 0.30.0；以下每个版本章节是该次验收记录，不代表本轮文档收尾重新执行了全部实机操作。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
 
 本机持久验证目录：`/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w`。测试脚本和样例留在该目录的 `outputs/0.*-validation/`，不放回源码仓库。仓库没有 `npm test`。
 
@@ -14,6 +14,16 @@ node --test outputs/0.*-validation/*.test.mjs
 0.26.0 的 Swift 入口为 `outputs/0.26.0-validation/main.swift`，编译时使用当前仓库的 DocumentStore、ImageAssets、ImageTransfer、Workspace、WorkspaceSearch、WorkspaceReplace、RecentDocuments；既有 0.8.0/0.11.0 Swift 检查分别覆盖保存监听和附件迁移。浏览器入口为 `outputs/0.26.0-validation/image-browser.mjs` 和 `outputs/0.25.0-validation/browser.mjs`，使用真实前端及原生桥替身，不能替代实机。
 
 实机先发现当前 Computer Use 工具并读取随附说明。本机已验证过 `node_repl + @oai/sky` 入口；同名 app 必须核对完整路径和 Web 资源 URL。内核重置或切换构建后重新绑定辅助函数，不能将开发副本的结果计为最终包验收。最终截图与状态保存在 `outputs/0.26.0-validation/computer-use-final.*`。
+
+## 0.30.0 文档内正则查找与替换（2026-11-29）
+
+证据目录为 `outputs/0.30.0-validation/`。本机 Typora 1.9.4 / 7260 的 ⌘F 有正则、大小写和全词选项。用 `(Ticket)-(\d+)` 查两个编号，原版显示 1 / 2，模板 `$2-$1` 全部替换得到 `12-Ticket 34-Ticket`。
+
+- 自动化 JS 117/117（新增四项）。覆盖 Unicode 与空匹配、捕获组、全词、大小写、无效模板和数量上限。既有 Swift 五组通过 32、21、28、48、27 项。0.26 文件系统检查首次受外部目录写权限限制，按原入口重跑通过。0.29 检查以临时目录作根时失败于完整路径断言，改用本轮持久目录后所有断言通过，保留两份日志。
+- Chromium 实际前端与原生桥替身验证双模式范围、前后导航、旧请求失效、超时后的继续搜索、CRLF 跨行替换撤销、零宽单次替换前进、普通模式字面美元符、混合行尾前插入换行及撤销。正则在独立 Worker 中执行，超时预算 1.5 秒，超过 10000 处拒绝返回部分结果。
+- Computer Use 在候选包验证非法表达式、无效模板、混合行尾跨行替换拒写。外部改写专用文件后，保存被拒绝，磁盘保留外部内容，编辑区仍保留本地替换。
+- 最终打包版本 0.30.0 (32)，核对 `reviewed/REA Markdown.app` 的完整 Web 资源 URL。两种模式各自通过 ⌘F 单次替换并保存、一步撤销并保存、全部替换并保存、一步撤销并保存、重做并保存，共十次磁盘全字节比对。重新打开两份文档后内容正确。排版样例保留粗体、链接地址、emoji 和缺省的末尾换行；字面美元符由 Markdown 序列化器转义。源码样例保留 UTF-8 BOM 和各处原始 CRLF、LF、CR。ZIP 校验、严格 ad-hoc 签名与解压目录对比通过。
+- 排版匹配限同一文本块内的连续文本。源码按文本框 LF 坐标匹配；混合换行文档中的跨行正则替换会拒绝。支持编号捕获组模板；命名替换模板、排版跨段与工作空间跨行查找仍开放。没有新增极端规模性能或全部原版正则语义验收。
 
 ## 0.29.1 应用图标与公开交付
 

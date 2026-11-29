@@ -23,7 +23,9 @@ import { imageSchema } from '@milkdown/kit/preset/commonmark';
 import { focusDecorations } from './focus.js';
 import { markdownProtection } from './safety.js';
 import { frontMatterNode, frontMatterRemark, frontMatterGuard, validFrontMatter, frontMatterError } from './front-matter.js';
-import { textMatches, documentMatches, replaceTextMatches, replaceDocumentMatches, searchKey, searchPlugin } from './search.js';
+import RegexWorker from './document-regex-worker.js?worker&inline';
+import { regexEdits } from './document-regex.js';
+import { textMatches, documentRuns, documentMatches, replaceTextMatches, replaceDocumentMatches, searchKey, searchPlugin } from './search.js';
 import { closeHistory } from '@milkdown/kit/prose/history';
 import { Plugin, TextSelection } from '@milkdown/kit/prose/state';
 import { uploadConfig } from '@milkdown/kit/plugin/upload';
@@ -41,6 +43,8 @@ protection.id = 'protection'; protection.setAttribute('role', 'status');
 protection.style.cssText = 'padding:12px 20px;background:#fff0ce;color:#654300;font-size:13px;line-height:1.6';
 protection.hidden = true; $('editor').before(protection);
 let originalRichState, editorRaw, imageToken, importing = false, composing = false, sourceSearchIndex = 0;
+let regexResult, regexWorker, regexTimer, regexAfterReplace;
+let sourceLineEnding = '\n';
 let documentRevision = 0, positionFrame = 0, outlineTimer = 0;
 let currentPath, workspacePath, pendingFilesChange = false, checkingFiles = false;
 document.addEventListener('compositionstart', () => { composing = true; }, true);
@@ -65,6 +69,9 @@ crepe.editor.use($prose(() => new Plugin({
   view: () => ({ update(view, previous) {
     if (!loading && !sourceMode && !view.state.doc.eq(previous.doc)) {
       raw = originalRichState && view.state.doc.eq(originalRichState.doc) ? originalRichState.text : crepe.getMarkdown();
+      if (originalRichState?.text && !originalRichState.text.endsWith('\n') && !view.state.doc.eq(originalRichState.doc)) {
+        raw = raw.replace(/\n$/, '');
+      }
       editorRaw = raw; refresh();
     }
   } })
@@ -215,6 +222,7 @@ async function load(doc) {
   documentRevision++; currentPath = doc.path; $('external-change').hidden = true;
   fileTree.setActive(doc.path);
   loading = true; imageToken = doc.path ? doc.imageToken : undefined; raw = doc.text; saved = doc.savedText ?? doc.text; name = doc.name;
+  sourceLineEnding = raw.match(/\r\n|[\r\n]/)?.[0] || '\n';
   const protectedSource = checkProtection();
   // Every newly opened document starts with a separate undo history.
   crepe.editor.action(replaceAll('', true));
@@ -286,7 +294,31 @@ async function toggleSource() {
 }
 function sourceText() {
   const value = $('source').value;
-  return saved.includes('\r\n') && !saved.replace(/\r\n/g, '').includes('\n') ? value.replace(/\n/g, '\r\n') : value;
+  if (!raw.includes('\r') && sourceLineEnding === '\n') return value;
+  // A textarea exposes LF for every line separator. A same-line replacement
+  // (including native undo/redo) must keep each original separator.
+  let endings = raw.match(/\r\n|[\r\n]/g) || [];
+  const count = value.match(/\n/g)?.length || 0;
+  if (count !== endings.length) {
+    if (value === saved.replace(/\r\n?/g, '\n')) return saved;
+    // Keep separators in the unchanged suffix when a manual edit adds or
+    // removes lines before it. Compare textarea coordinates, not byte offsets.
+    const before = raw.replace(/\r\n?/g, '\n');
+    let left = 0, right = 0;
+    const shared = Math.min(before.length, value.length);
+    while (left < shared && before[left] === value[left]) left++;
+    while (right < shared - left && before.at(-1 - right) === value.at(-1 - right)) right++;
+    const suffixLines = value.slice(value.length - right).match(/\n/g)?.length || 0;
+    const split = endings.length - suffixLines;
+    if (count < endings.length) endings.splice(split + count - endings.length, endings.length - count);
+    else {
+      const suffix = endings.splice(split);
+      while (endings.length < count - suffixLines) endings.push(sourceLineEnding);
+      endings = endings.concat(suffix);
+    }
+  }
+  let line = 0;
+  return value.replace(/\n/g, () => endings[line++]);
 }
 $('source').addEventListener('input', () => { raw = sourceText(); refresh(true, true); });
 for (const kind of ['paste', 'drop']) $('source').addEventListener(kind, event => {
@@ -522,7 +554,44 @@ function showWorkspace(folder) {
 }
 function editorView() { return crepe.editor.action(ctx => ctx.get(editorViewCtx)); }
 function focusEditor() { if (sourceMode) $('source').focus(); else editorView().focus(); }
+function cancelRegex() {
+  clearTimeout(regexTimer);
+  regexWorker?.terminate();
+  regexResult = regexWorker = regexAfterReplace = undefined;
+}
+function currentRegex() {
+  const snapshot = sourceMode ? $('source').value : editorView().state.doc;
+  if (regexResult?.snapshot === snapshot) return regexResult;
+  const after = regexAfterReplace;
+  cancelRegex();
+  const result = regexResult = { snapshot, matches: [], index: 0, message: '正在查找…' };
+  const finish = ({ matches = [], error }) => {
+    if (regexResult !== result) return;
+    clearTimeout(regexTimer); regexWorker?.terminate(); regexWorker = undefined;
+    result.matches = matches;
+    result.message = error;
+    result.index = after ? Math.max(0, matches.findIndex(match => match.from >= after.end)) : 0;
+    if (!sourceMode) {
+      const view = editorView();
+      view.dispatch(view.state.tr.setMeta(searchKey, { matches, index: result.index }).setMeta('addToHistory', false));
+    }
+    renderSearch();
+    if (after || $('query') === document.activeElement) selectSearchMatch(false);
+  };
+  try {
+    regexWorker = new RegexWorker();
+    regexWorker.onmessage = event => finish(event.data);
+    regexWorker.onerror = () => finish({ error: '无法运行正则查找' });
+    regexTimer = setTimeout(() => finish({ error: '匹配超时，请简化表达式' }), 1500);
+    regexWorker.postMessage({ runs: sourceMode ? [{ start: 0, text: snapshot }] : documentRuns(snapshot),
+      query: $('query').value, caseSensitive: $('match-case').checked, wholeWord: $('whole-word').checked });
+  } catch {
+    result.message = '无法运行正则查找'; clearTimeout(regexTimer); regexWorker?.terminate(); regexWorker = undefined;
+  }
+  return result;
+}
 function searchState() {
+  if (!$('findbar').hidden && $('find-regex').checked && $('query').value) return currentRegex();
   if (!sourceMode) return searchKey.getState(editorView().state);
   const matches = $('findbar').hidden ? [] : textMatches($('source').value, $('query').value, $('match-case').checked, $('whole-word').checked);
   sourceSearchIndex = Math.max(0, Math.min(sourceSearchIndex, matches.length - 1));
@@ -530,15 +599,18 @@ function searchState() {
 }
 function renderSearch() {
   if (loading) return;
-  const { matches, index } = searchState();
-  $('find-count').textContent = matches.length ? `${index + 1} / ${matches.length}` : '0 / 0';
-  $('find-scope').textContent = sourceMode ? '范围：Markdown 源码' : '范围：排版文本（含元数据，不跨段落）';
+  const { matches, index, message } = searchState();
+  $('find-count').textContent = message || (matches.length ? `${index + 1} / ${matches.length}` : '0 / 0');
+  $('find-scope').textContent = (sourceMode ? '范围：Markdown 源码' : '范围：排版文本（含元数据，不跨段落）') +
+    ($('find-regex').checked ? ' · 替换支持 $0、$1–$99、$$' : '');
   for (const id of ['find-previous', 'find-next', 'replace-one', 'replace-all']) $(id).disabled = !matches.length;
 }
 function syncSearch() {
+  cancelRegex();
   sourceSearchIndex = 0;
   const view = editorView();
-  view.dispatch(view.state.tr.setMeta(searchKey, { query: sourceMode || $('findbar').hidden ? '' : $('query').value, caseSensitive: $('match-case').checked, wholeWord: $('whole-word').checked, index: 0 }).setMeta('addToHistory', false));
+  const query = sourceMode || $('findbar').hidden || $('find-regex').checked ? '' : $('query').value;
+  view.dispatch(view.state.tr.setMeta(searchKey, { query, caseSensitive: $('match-case').checked, wholeWord: $('whole-word').checked, index: 0 }).setMeta('addToHistory', false));
   renderSearch();
 }
 function selectSearchMatch(focus) {
@@ -558,6 +630,7 @@ function navigateSearch(direction) {
   const { matches, index } = searchState();
   if (!matches.length) return;
   const next = (index + direction + matches.length) % matches.length;
+  if ($('find-regex').checked) regexResult.index = next;
   if (sourceMode) sourceSearchIndex = next;
   else { const view = editorView(); view.dispatch(view.state.tr.setMeta(searchKey, { index: next }).setMeta('addToHistory', false)); }
   renderSearch(); selectSearchMatch(!$('findbar').contains(document.activeElement));
@@ -566,21 +639,35 @@ function replaceSearch(all) {
   if ($('findbar').hidden) return;
   const { matches, index } = searchState();
   if (!matches.length) return;
-  const selected = all ? matches : [matches[index]], replacement = $('replacement').value;
-  const end = selected[0].from + replacement.length;
+  let selected = all ? matches : [matches[index]];
+  const regex = $('find-regex').checked, replacement = $('replacement').value;
+  if (regex) {
+    selected = regexEdits(selected, replacement).filter(match => match.groups[0] !== match.value);
+    if (!selected.length) { navigateSearch(1); $('status').textContent = '匹配内容未改变'; return; }
+    if (sourceMode && raw.includes('\r') && new Set(raw.match(/\r\n|[\r\n]/g)).size > 1 &&
+        selected.some(match => match.groups[0].includes('\n') || match.value.includes('\n'))) {
+      $('status').textContent = '混合换行文档仅支持行内替换，已保留原文字节'; return;
+    }
+  }
+  const firstMatch = selected[0];
+  const end = firstMatch.from + (firstMatch.value ?? replacement).length + (firstMatch.from === firstMatch.to ? 1 : 0);
   if (sourceMode) {
-    const first = selected[0].from, last = selected.at(-1).to;
-    const text = replaceTextMatches($('source').value.slice(first, last), selected.map(match => ({ from: match.from - first, to: match.to - first })), replacement);
+    const first = firstMatch.from, last = selected.at(-1).to;
+    const text = replaceTextMatches($('source').value.slice(first, last), selected.map(match => ({ ...match, from: match.from - first, to: match.to - first })), replacement);
     const source = $('source'); source.focus(); source.setSelectionRange(first, last);
     // WebKit's editing command records one native undo operation, including replace-all.
-    if (!document.execCommand('insertText', false, text)) { $('status').textContent = '替换未执行，请在源码编辑区重试'; return; }
+    if (regex) regexAfterReplace = { end: all ? 0 : end };
+    if (!document.execCommand('insertText', false, text)) { regexAfterReplace = undefined; $('status').textContent = '替换未执行，请在源码编辑区重试'; return; }
     raw = sourceText(); refresh();
-    const remaining = searchState().matches;
-    sourceSearchIndex = all ? 0 : Math.max(0, remaining.findIndex(match => match.from >= end));
+    if (!regex) {
+      const remaining = searchState().matches;
+      sourceSearchIndex = all ? 0 : Math.max(0, remaining.findIndex(match => match.from >= end));
+    }
   } else {
     const view = editorView(), tr = replaceDocumentMatches(view.state, selected, replacement);
     if (!validFrontMatter(tr.doc)) { $('status').textContent = frontMatterError; return; }
-    const remaining = documentMatches(tr.doc, $('query').value, $('match-case').checked, $('whole-word').checked);
+    if (regex) regexAfterReplace = { end: all ? 0 : end };
+    const remaining = regex ? [] : documentMatches(tr.doc, $('query').value, $('match-case').checked, $('whole-word').checked);
     const next = all ? 0 : Math.max(0, remaining.findIndex(match => match.from >= end));
     view.dispatch(closeHistory(tr).setMeta(searchKey, { index: next }));
     view.dispatch(closeHistory(view.state.tr).setMeta('addToHistory', false));
@@ -592,7 +679,7 @@ function replaceSearch(all) {
 document.querySelectorAll('[data-action]').forEach(button => button.onclick = () => action(button.dataset.action));
 $('query').oninput = () => { if (!composing) { syncSearch(); selectSearchMatch(false); } };
 $('query').addEventListener('compositionend', () => { syncSearch(); selectSearchMatch(false); });
-$('whole-word').onchange = $('match-case').onchange = () => { syncSearch(); selectSearchMatch(false); };
+$('find-regex').onchange = $('whole-word').onchange = $('match-case').onchange = () => { syncSearch(); selectSearchMatch(false); };
 $('findbar').onkeydown = event => {
   if (event.isComposing || composing) return;
   if (event.key === 'Escape') { event.preventDefault(); action('closeFind'); }
