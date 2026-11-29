@@ -1,6 +1,6 @@
 # 版本、源码与下载
 
-以本机 macOS Typora 1.9.4 / 7260 为功能基准。最新版本为 0.30.0，采用 REA Markdown 青蓝折带 R 图标。下表链接对应 GitHub Release；每个安装包均有同名 SHA-256 校验文件。
+以本机 macOS Typora 1.9.4 / 7260 为功能基准。最新版本为 0.31.0，采用 REA Markdown 青蓝折带 R 图标。下表链接对应 GitHub Release；每个安装包均有同名 SHA-256 校验文件。
 
 0.5.0、0.11.0、0.13.0、0.14.0 沿用此前已发布的原始附件。补发的历史安装包在原始已验收包上替换图标与对应资源说明并重新 ad-hoc 签名，保留应用版本和功能。已核对原包校验值、重新解压与签名、其余资源及去签名后的可执行文件字节。公开包的新旧哈希列于下表。
 
@@ -38,6 +38,7 @@
 | 0.29.0 | 工作空间查找与替换 | 留存源码快照，重建 Web 资源和原生程序核验后整理 | [ZIP](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.29.0/REA-Markdown-0.29.0-macos-arm64.zip) · [SHA-256](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.29.0/REA-Markdown-0.29.0-macos-arm64.zip.sha256) |
 | 0.29.1 | 应用图标与 GitHub 交付 | 本次审查与验收的源码 | [ZIP](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.29.1/REA-Markdown-0.29.1-macos-arm64.zip) · [SHA-256](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.29.1/REA-Markdown-0.29.1-macos-arm64.zip.sha256) |
 | 0.30.0 | 文档内正则查找与替换 | 本次审查与验收的源码 | [ZIP](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.30.0/REA-Markdown-0.30.0-macos-arm64.zip) · [SHA-256](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.30.0/REA-Markdown-0.30.0-macos-arm64.zip.sha256) |
+| 0.31.0 | 行内语法与格式 | 本次审查与验收的源码 | [ZIP](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.31.0/REA-Markdown-0.31.0-macos-arm64.zip) · [SHA-256](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.31.0/REA-Markdown-0.31.0-macos-arm64.zip.sha256) |
 
 ## 源码对应关系
 
@@ -75,3 +76,4 @@
 | 0.29.0 | `c19b01be3c0f04f5ed699173ba8971982cd7822f4ff2eeeb4c2a0f41b6d266fa` | `647399373c035d0ab52c1e319579de11bed3e365960ade281ab999ac59a98fbd` |
 | 0.29.1 | 本次新版本 | `d667e8a1cf40d1ce66ffdd1ceb9c3cc0139158569cf4659480328b084bb70b4e` |
 | 0.30.0 | `7ba3d4bc3b6c459b8bf6811551a3c6f728f68e6635527c280ad591f109b437e7` | `7ba3d4bc3b6c459b8bf6811551a3c6f728f68e6635527c280ad591f109b437e7` |
+| 0.31.0 | `a4ff8575da6971e571bbbcc3d400853394bad4195f7f7bd8abaa3d8d569f66d6` | `a4ff8575da6971e571bbbcc3d400853394bad4195f7f7bd8abaa3d8d569f66d6` |

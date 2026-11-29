@@ -79,6 +79,24 @@ function inlineCode(state, dispatch) {
   return true;
 }
 
+function clearInlineStyles(state, dispatch) {
+  const { from, to, empty, $from } = state.selection;
+  const types = ['strong','emphasis','strike_through','inlineCode','underline','highlight','superscript','subscript']
+    .map(name => state.schema.marks[name]).filter(Boolean);
+  const tr = state.tr;
+  if (empty) {
+    const current = state.storedMarks ?? $from.marks();
+    const keep = current.filter(mark => !types.includes(mark.type));
+    if (keep.length === current.length) return false;
+    tr.setStoredMarks(keep);
+  } else {
+    for (const type of types) tr.removeMark(from, to, type);
+    if (!tr.docChanged) return false;
+  }
+  dispatch?.(tr);
+  return true;
+}
+
 export function formattingCommand(kind, schema) {
   const { nodes, marks } = schema;
   const heading = /^formatHeading([1-6])$/.exec(kind);
@@ -91,6 +109,11 @@ export function formattingCommand(kind, schema) {
     formatTableLeft: () => alignTableColumn('left'),
     formatTableCenter: () => alignTableColumn('center'),
     formatTableRight: () => alignTableColumn('right'),
+    formatUnderline: () => toggleMark(marks.underline),
+    formatHighlight: () => toggleMark(marks.highlight),
+    formatSuperscript: () => toggleMark(marks.superscript),
+    formatSubscript: () => toggleMark(marks.subscript),
+    formatClear: () => clearInlineStyles,
     formatBold: () => toggleMark(marks.strong),
     formatItalic: () => toggleMark(marks.emphasis),
     formatStrike: () => toggleMark(marks.strike_through),

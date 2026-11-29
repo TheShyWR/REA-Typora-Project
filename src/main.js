@@ -7,6 +7,7 @@ import { capturePosition } from './window-position.js';
 import { createSelectionMap } from './mode-selection.js';
 import { runFormatting } from './formatting.js';
 import { Slice, Fragment } from '@milkdown/kit/prose/model';
+import { inlineStyleHandlers, inlineStyleMarks, inlineStyleRemark, maskInlineStyleTags } from './inline-styles.js';
 import { inlineMarkers } from './inline-markers.js';
 import { createWritingSettings, defaultWritingSettings } from './writing-settings.js';
 import { typewriterPlugin, sourceTypewriter } from './typewriter.js';
@@ -51,7 +52,7 @@ document.addEventListener('compositionstart', () => { composing = true; }, true)
 document.addEventListener('compositionend', () => { composing = false; }, true);
 let name = '未命名.md', raw = '# 开始写作\n\n让想法在这里生长。输入 **Markdown**，即时看到排版。\n\n## 一个安静的写作空间\n\n- 使用顶部按钮打开和保存文件\n- 输入 `/` 插入标题、表格或代码块\n- 在源码与排版视图之间自由切换\n\n> 好的文字，始于一个简单的念头。\n\n## 今天的计划\n\n- [ ] 记录灵感\n- [ ] 写下第一段\n- [ ] 整理成篇\n', saved = raw, sourceMode = false, loading = true, busy = false;
 const crepe = new Crepe({ root: '#editor', defaultValue: raw, featureConfigs: { [Crepe.Feature.CodeMirror]: { renderPreview: () => null } }, features: { [Crepe.Feature.Latex]: true, [Crepe.Feature.ImageBlock]: false } });
-crepe.editor.config(ctx => ctx.update(remarkStringifyOptionsCtx, options => ({ ...options, bullet: '-', listItemIndent: 'one', handlers: { ...options.handlers, text: tocTextHandler } })));
+crepe.editor.config(ctx => ctx.update(remarkStringifyOptionsCtx, options => ({ ...options, bullet: '-', listItemIndent: 'one', handlers: { ...options.handlers, ...inlineStyleHandlers, text: tocTextHandler } })));
 crepe.editor.config(ctx => ctx.update(uploadConfig.key, options => ({ ...options, uploader: async (files, schema) => {
   if (busy || importing || composing) { $('status').textContent = '请完成当前操作后再插入图片'; return []; }
   importing = true;
@@ -68,10 +69,7 @@ crepe.editor.use($prose(() => new Plugin({
   props: { decorations: state => document.body.classList.contains('focus') ? focusDecorations(state) : null },
   view: () => ({ update(view, previous) {
     if (!loading && !sourceMode && !view.state.doc.eq(previous.doc)) {
-      raw = originalRichState && view.state.doc.eq(originalRichState.doc) ? originalRichState.text : crepe.getMarkdown();
-      if (originalRichState?.text && !originalRichState.text.endsWith('\n') && !view.state.doc.eq(originalRichState.doc)) {
-        raw = raw.replace(/\n$/, '');
-      }
+      raw = richSource(view.state.doc);
       editorRaw = raw; refresh();
     }
   } })
@@ -91,11 +89,13 @@ crepe.editor.use($view(imageSchema.node, () => node => {
   return { dom, update };
 }));
 crepe.editor.config(ctx => ctx.update(imageSchema.key, previous => context => sizedImageSpec(previous(context))));
-crepe.editor.use(frontMatterRemark).use(frontMatterNode).use(sizedImageRemark);
+crepe.editor.use(frontMatterRemark).use(frontMatterNode).use(sizedImageRemark).use(inlineStyleRemark).use(inlineStyleMarks);
 crepe.editor.use($prose(() => frontMatterGuard(message => { $('status').textContent = message; })));
 crepe.editor.use($prose(() => searchPlugin(renderSearch)));
 crepe.editor.use($prose(() => typewriterPlugin(document.querySelector('main'), () => !loading && !sourceMode && !composing && document.body.classList.contains('typewriter') && !document.body.classList.contains('exporting'))));
-crepe.editor.use($prose(inlineMarkers));
+crepe.editor.use($prose(() => inlineMarkers((range, side) => {
+  if (!busy && !loading && !composing && !sourceMode) editInlineSpan(range, side);
+})));
 crepe.editor.use($prose(extensionPlugin)).use($prose(extensionPreviews));
 await crepe.create();
 originalRichState = {doc:editorView().state.doc,text:raw};
@@ -197,11 +197,20 @@ function renderOutline() {
     $('outline').append(button);
   }
 }
-function checkProtection() {
-  const reason = markdownProtection(raw, text => crepe.editor.action(ctx => {
+function richSource(doc) {
+  if (originalRichState && doc.eq(originalRichState.doc)) return originalRichState.text;
+  const text = crepe.editor.action(ctx => ctx.get(serializerCtx)(doc));
+  return originalRichState?.text && !originalRichState.text.endsWith('\n') ? text.replace(/\n$/, '') : text;
+}
+function protectionReason(value) {
+  return markdownProtection(value, text => crepe.editor.action(ctx => {
     const parsed = ctx.get(parserCtx)(text);
     return parsed ? ctx.get(serializerCtx)(parsed) : null;
-  }), { footnotes: true, sizedImages: true });
+  }), { footnotes: true, sizedImages: true,
+    inlineStyles: text => crepe.editor.action(ctx => maskInlineStyleTags(text, ctx.get(remarkCtx).parse(text))) });
+}
+function checkProtection() {
+  const reason = protectionReason(raw);
   protection.hidden = !reason;
   protection.textContent = reason === '当前排版引擎会改写的语法或格式'
     ? '源码保护：排版转换会改写源格式。为保留原文，当前使用源码模式，仍可编辑和保存。这不一定代表语法不受支持。'
@@ -252,6 +261,44 @@ async function load(doc) {
 function selectionMap() {
   return crepe.editor.action(ctx => createSelectionMap(raw, ctx.get(remarkCtx).parse(raw), ctx.get(editorViewCtx).state.doc));
 }
+function editInlineSpan(range, side) {
+  const view = editorView(), selection = view.state.selection;
+  const span = selectionMap()?.inlineSpan(range?.from ?? selection.from, range?.to ?? selection.to, range?.token);
+  if (!span) { $('status').textContent = '请将光标置于可定位的行内样式中'; return; }
+  const dialog = $('inline-dialog'), field = $('inline-fragment');
+  const before = view.state.doc, previous = raw, fragment = raw.slice(span.start, span.end);
+  field.value = fragment; $('inline-error').textContent = '';
+  dialog.showModal(); field.focus();
+  if (side < 0) field.setSelectionRange(0, range.token.length);
+  else if (side > 0) field.setSelectionRange(fragment.length - (range.close ?? range.token).length, fragment.length);
+  else field.select();
+  $('inline-apply').onclick = () => {
+    if (composing || view.composing) return;
+    if (raw !== previous || view.state.doc !== before) {
+      $('inline-error').textContent = '正文已变化，请关闭后重新选择'; return;
+    }
+    const value = field.value;
+    if (value === fragment) { dialog.close(); return; }
+    const next = raw.slice(0, span.start) + value + raw.slice(span.end);
+    const reason = protectionReason(next);
+    if (reason) { $('inline-error').textContent = '无法保留此写法，请在源码模式编辑：' + reason; return; }
+    const parsed = crepe.editor.action(ctx => ctx.get(parserCtx)(next));
+    if (!parsed || richSource(parsed) !== next) {
+      $('inline-error').textContent = '排版保存会改变这段源码，请调整写法或使用源码模式'; return;
+    }
+    const block = before.resolve(span.from), start = block.start();
+    const updated = parsed?.nodeAt(start - 1);
+    if (!updated?.sameMarkup(block.parent)) { $('inline-error').textContent = '请只修改当前段落内的标记或文字'; return; }
+    const tr = view.state.tr.replaceWith(start, block.end(), updated.content);
+    if (!tr.doc.eq(parsed)) { $('inline-error').textContent = '跨块修改请使用源码模式'; return; }
+    tr.setSelection(TextSelection.create(tr.doc, Math.min(span.from, start + updated.content.size)));
+    view.dispatch(closeHistory(tr));
+    view.dispatch(closeHistory(view.state.tr).setMeta('addToHistory', false));
+    dialog.close();
+  };
+}
+$('inline-cancel').onclick = () => $('inline-dialog').close();
+$('inline-dialog').addEventListener('close', () => { $('inline-apply').onclick = null; focusEditor(); });
 async function toggleSource() {
   const source = $('source'), view = editorView();
   let selection;
@@ -329,6 +376,7 @@ for (const kind of ['paste', 'drop']) $('source').addEventListener(kind, event =
   }
 });
 async function action(kind, file) {
+  if ($('inline-dialog')?.open) return;
   if ($('preferences').open && !['preferences', 'closePreferences', 'resetPreferences'].includes(kind)) return;
   if (importing) { $('status').textContent = '图片正在导入，请稍后再操作'; return; }
   if (busy) return;
@@ -410,6 +458,7 @@ async function action(kind, file) {
     }
     else if (kind.startsWith('format')) {
       if (sourceMode) { $('status').textContent = '请切换到排版模式使用格式命令'; return; }
+      if (kind === 'formatEditMarkers') { editInlineSpan(); return; }
       if (!runFormatting(editorView(), kind)) $('status').textContent = '当前选区不适用此格式操作';
     }
     else if (kind === 'copyMarkdown') {
@@ -688,7 +737,7 @@ $('findbar').onkeydown = event => {
 };
 let resumeFocus;
 window.__nativeCloseState = () => {
-  if (busy || loading || composing || importing) return null;
+  if (busy || loading || composing || importing || $('inline-dialog').open) return null;
   const position = capturePosition(sourceMode,$('source'),editorView(),document.querySelector('main'));
   const dirty = raw !== saved;
   const result = {path:currentPath || '',dirty,position};

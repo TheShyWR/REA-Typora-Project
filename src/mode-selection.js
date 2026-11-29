@@ -1,16 +1,17 @@
+import { parseInlineStyles, styleTags } from './inline-styles.js';
 import { parseSizedImage } from './image-size.js';
 import { decodeString } from 'micromark-util-decode-string';
 
 // Pair source-positioned AST blocks with actual editor blocks. Unsupported
 // structures return null rather than locating repeated text by a global search.
 export function createSelectionMap(markdown, ast, doc) {
-  const blocks = [], rich = [], pairs = [];
+  const blocks = [], rich = [], pairs = [], spans = [];
   function collect(node) {
     if (node.type === 'html' && parseSizedImage(node.value)) { blocks.push({ type: 'paragraph', children: [node], position: node.position }); return; }
     if (['paragraph', 'heading', 'tableCell', 'code', 'yaml', 'math'].includes(node.type)) blocks.push(node);
     else node.children?.forEach(collect);
   }
-  collect(ast);
+  collect(parseInlineStyles(ast));
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return;
     let text = '';
@@ -29,7 +30,19 @@ export function createSelectionMap(markdown, ast, doc) {
   function append(output, value, from, to) {
     for (let i = 0; i < value.length; i++) output.push({ value: value[i], from: from + Math.min(i, to - from - 1), to });
   }
-  function inline(node, output) {
+  function inline(node, output, base) {
+    const start = base + output.length;
+    if (!inlineContent(node, output, base)) return false;
+    if (['strong', 'emphasis', 'delete', 'inlineCode'].includes(node.type) || Object.hasOwn(styleTags, node.type)) {
+      const offset = node.position.start.offset;
+      const delimiter = styleTags[node.type] ? '<' + styleTags[node.type] + '>'
+        : node.type === 'inlineCode' ? /^`+/.exec(markdown.slice(offset))[0]
+        : markdown.slice(offset, offset + (node.type === 'emphasis' ? 1 : 2));
+      spans.push({ from: start, to: base + output.length, start: offset, end: node.position.end.offset, delimiter });
+    }
+    return true;
+  }
+  function inlineContent(node, output, base) {
     const from = node.position?.start.offset, to = node.position?.end.offset;
     if (!Number.isInteger(from) || !Number.isInteger(to)) return false;
     const raw = markdown.slice(from, to);
@@ -51,14 +64,14 @@ export function createSelectionMap(markdown, ast, doc) {
     if (['break', 'image', 'imageReference', 'footnoteReference', 'inlineMath'].includes(node.type)) {
       append(output, node.type === 'break' ? '\n' : '\ufffc', from, to); return true;
     }
-    if (!['strong', 'emphasis', 'delete', 'link', 'linkReference'].includes(node.type)) return false;
-    return node.children.every(child => inline(child, output));
+    if (!Object.hasOwn(styleTags, node.type) && !['strong', 'emphasis', 'delete', 'link', 'linkReference'].includes(node.type)) return false;
+    return node.children.every(child => inline(child, output, base));
   }
   for (let index = 0; index < blocks.length; index++) {
     const block = blocks[index], target = rich[index], output = [];
     let emptyOffset = block.position.start.offset;
     if (block.children) {
-      if (!block.children.every(child => inline(child, output))) return null;
+      if (!block.children.every(child => inline(child, output, target.pos + 1))) return null;
     } else {
       const raw = markdown.slice(block.position.start.offset, block.position.end.offset);
       const lines = raw.split('\n');
@@ -97,6 +110,12 @@ export function createSelectionMap(markdown, ast, doc) {
     return { anchor: convert(anchor, anchor < head ? 1 : -1), head: convert(head, head > anchor ? -1 : 1) };
   }
   return {
+    inlineSpan(from, to, token) {
+      // Children are visited first, so a caret in nested styles edits the innermost one.
+      return spans.find(span => token
+        ? span.from === from && span.to === to && span.delimiter === token
+        : span.from <= from && span.to >= to);
+    },
     toSource: (position, bias = 1) => translate(position, 'rich', 'source', bias),
     toRich: (offset, bias = 1) => translate(offset, 'source', 'rich', bias),
     toSourceSelection(value) { return selection(value.anchor, value.head, this.toSource); },

@@ -136,6 +136,8 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
             ("一级标题","formatHeading1","1"),("二级标题","formatHeading2","2"),("三级标题","formatHeading3","3"),
             ("四级标题","formatHeading4","4"),("五级标题","formatHeading5","5"),("六级标题","formatHeading6","6"),
             ("加粗","formatBold","b"),("斜体","formatItalic","i"),("删除线","formatStrike","x"),("行内代码","formatInlineCode","e"),
+            ("下划线","formatUnderline","u"),("高亮","formatHighlight",""),("上标","formatSuperscript",""),("下标","formatSubscript",""),
+            ("清除行内样式","formatClear",""),("编辑行内标记…","formatEditMarkers",""),
             ("无序列表","formatBulletList","8"),("有序列表","formatOrderedList","7"),("任务列表","formatTaskList",""),
             ("引用","formatQuote",""),("代码块","formatCodeBlock",""),
             ("增加缩进","formatIndent","]"),("减少缩进","formatOutdent","[")

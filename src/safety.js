@@ -2,7 +2,7 @@ import { parseSizedImage } from './image-size.js';
 import { frontMatterPrefix } from './front-matter.js';
 
 // Preserve original Markdown whenever the rich-text model cannot round-trip it.
-export function markdownProtection(text, roundTrip, { footnotes = false, sizedImages = false } = {}) {
+export function markdownProtection(text, roundTrip, { footnotes = false, sizedImages = false, inlineStyles } = {}) {
   let content = text.replace(/^\uFEFF/, '');
   if (text.startsWith('\uFEFF') || text.includes('\r')) return 'BOM 或原始换行格式';
   if (/^\+\+\+[ \t]*\n/.test(content)) return 'TOML Front Matter 元数据';
@@ -13,6 +13,10 @@ export function markdownProtection(text, roundTrip, { footnotes = false, sizedIm
     content = content.slice(prefix.length);
   }
   // Ignore fenced code when checking Markdown/HTML-like constructs.
+  if (inlineStyles && /<(?:u|mark|sup|sub)>/.test(content)) {
+    try { content = inlineStyles(content); }
+    catch { return '当前排版引擎无法解析的行内样式'; }
+  }
   let fence = null;
   let visible = content.split(/\r?\n/).filter(line => {
     const match = /^ {0,3}(`{3,}|~{3,})/.exec(line);

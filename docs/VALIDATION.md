@@ -2,7 +2,7 @@
 
 ## 验证入口
 
-当前版本为 0.30.0；以下每个版本章节是该次验收记录，不代表本轮文档收尾重新执行了全部实机操作。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
+当前版本为 0.31.0；以下每个版本章节是该次验收记录，不代表本轮文档收尾重新执行了全部实机操作。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
 
 本机持久验证目录：`/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w`。测试脚本和样例留在该目录的 `outputs/0.*-validation/`，不放回源码仓库。仓库没有 `npm test`。
 
@@ -14,6 +14,16 @@ node --test outputs/0.*-validation/*.test.mjs
 0.26.0 的 Swift 入口为 `outputs/0.26.0-validation/main.swift`，编译时使用当前仓库的 DocumentStore、ImageAssets、ImageTransfer、Workspace、WorkspaceSearch、WorkspaceReplace、RecentDocuments；既有 0.8.0/0.11.0 Swift 检查分别覆盖保存监听和附件迁移。浏览器入口为 `outputs/0.26.0-validation/image-browser.mjs` 和 `outputs/0.25.0-validation/browser.mjs`，使用真实前端及原生桥替身，不能替代实机。
 
 实机先发现当前 Computer Use 工具并读取随附说明。本机已验证过 `node_repl + @oai/sky` 入口；同名 app 必须核对完整路径和 Web 资源 URL。内核重置或切换构建后重新绑定辅助函数，不能将开发副本的结果计为最终包验收。最终截图与状态保存在 `outputs/0.26.0-validation/computer-use-final.*`。
+
+## 0.31.0 行内语法与格式（2026-11-29）
+
+本轮证据在 `outputs/0.31.0-validation/`。通过 Computer Use 确认本机 Typora 1.9.4 / 7260 的“格式”菜单包含下划线和清除样式。本轮原版文件交互回到了授权信息窗口，只记录成功读取的菜单对照。下列功能验收使用 REA Markdown 自身的最终包和独立夹具。
+
+- 外部 JS 回归 120/120。新增三项覆盖成对标签识别、嵌套/重复文字的精确源码位置和保护边界。Swift 五组 32、21、28、48、27 项通过。首轮既有 action 模拟缺少新对话框元素，补上可选状态读取后全量重跑通过。
+- Chromium 实际前端与原生桥替身验证四种样式的反向选区切换及空选区后继续输入、嵌套标记、跨段清除与撤销、链接保留、四种 HTML 导出元素。片段的取消、未知属性、无法保留的额外末尾换行及 0.30 文档正则回归通过。首次样式序列化跳过文本，原文保护将其拦截；修正序列化器后用同一样例复测。
+- 最终解压 0.31.0 (33)，核对 `reviewed/REA Markdown.app` 窗口的 Web 资源地址。真实 ⌘U、清除样式、高亮、上标、下标及撤销重做，保存后核对磁盘 Markdown。键盘从文末反向选到文首，高亮后两个段落分别包裹标签，保留空行且未增加末尾换行。
+- 原生菜单打开 `**bold**` 的源码片段。输入带属性的 HTML 后提示并保留编辑状态；改为 `<mark>新内容</mark>` 后应用、保存、一步撤销、重做、重开，链接地址及选区外字节保持。实机点击结束标签后，片段编辑框选中了整个 `</mark>`；取消后正文保留。BOM/CRLF 样例在源码保护下拒绝格式命令，保存后原字节一致。打包脚本的 ZIP、严格 ad-hoc 签名和解压逐文件对比通过。
+- 可编辑片段须能精确定位且原样往返。块结构变化、带属性/未知 HTML 和非规范嵌套继续受保护。可选简写、真实 IME 候选态和任意跨块直接编辑未计入。
 
 ## 0.30.0 文档内正则查找与替换（2026-11-29）
 

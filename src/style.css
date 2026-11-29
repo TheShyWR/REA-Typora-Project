@@ -97,7 +97,9 @@
   }
 }
 
-.rea-inline-marker { color: #808679; font: .85em ui-monospace, Menlo, monospace; user-select: none; pointer-events: none; }
+.rea-inline-marker { color: #808679; font: .85em ui-monospace, Menlo, monospace; user-select: none; cursor: text; }
+#inline-dialog { width: min(440px, 90vw); color: inherit; background: var(--rea-paper, Canvas); }
+#inline-fragment { width: 100%; font: 14px/1.6 ui-monospace, monospace; }
 .exporting .rea-inline-marker { display: none; }
 @media print { .rea-inline-marker { display: none; } }
 
