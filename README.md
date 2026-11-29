@@ -1,10 +1,10 @@
-# REA Typora Project · 0.27.0
+# REA Typora Project · 0.27.1
 
 一个以 Typora 编辑体验为目标、分阶段实现的独立 macOS Markdown 编辑器。应用名称为 **REA Markdown**，使用 **Swift / AppKit + WKWebView + Milkdown Crepe**。目前可以在本机打开、编辑、保存 Markdown，并处理本地图片与图片剪贴板。
 
 **当前是可运行的阶段版本。** REA Markdown 独立开发，采用青蓝折带 R 图标。
 
-**本地版本为 0.27.0。本批增加正文与源码配色、本机字体、离线 HTML、整篇 PNG、可选 Word 以及 PDF 分页设置。GitHub 历史发布为 0.14.0，本轮未联网复核远端，也未发布。**
+**本地版本为 0.27.1。本补丁修复 KaTeX 间接依赖告警，并修正 PDF、PNG 中 Mermaid 数学标签错位。0.27.0 的主题与导出功能继续保留。GitHub 历史发布为 0.14.0，本轮未联网复核远端，也未发布。**
 
 [历史发布 0.14.0](https://github.com/TheShyWR/REA-Typora-Project/releases/tag/v0.14.0) · [版本记录](CHANGELOG.md) · [完成度评估](docs/PROGRESS.md) · [验收说明](docs/VALIDATION.md)
 
@@ -26,7 +26,7 @@
 
 ## 完成度与本地交付
 
-按本机 Typora 1.9.4 / 7260 的八项权重，0.27.0 的工程估计为 **62.05/100，约 62%（57%–67%）**。较 0.26.0 增加 3.25 个加权百分点。分项依据见 [完成度](docs/PROGRESS.md)。
+按本机 Typora 1.9.4 / 7260 的八项权重，0.27.1 沿用 0.27.0 的工程估计，完成度为 **62.05/100，约 62%（57%–67%）**。较 0.26.0 增加 3.25 个加权百分点。分项依据见 [完成度](docs/PROGRESS.md)。
 
 ## 主题与导出（0.27.0）
 
@@ -64,7 +64,7 @@
 
 ## 下载与运行
 
-本机 0.27.0 的交付文件为 `release/REA-Markdown-0.27.0-macos-arm64.zip` 及同名 `.sha256`；当前开发只做本地交付。
+本机 0.27.1 的交付文件为 `release/REA-Markdown-0.27.1-macos-arm64.zip` 及同名 `.sha256`；当前开发只做本地交付。
 
 历史 GitHub 下载入口：在 [Releases](https://github.com/TheShyWR/REA-Typora-Project/releases) 下载 [REA-Markdown-0.14.0-macos-arm64.zip](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.14.0/REA-Markdown-0.14.0-macos-arm64.zip)，解压后打开 `REA Markdown.app`。运行不需要 Node.js；本地文件编辑不需要网络。
 
@@ -85,7 +85,7 @@ npm run build:mac
 open "release/REA Markdown.app"
 ```
 
-远端 `main`、标签和附件现状待用户要求发布时联网复核；历史 Release 不代表当前本机 0.27.0。
+远端 `main`、标签和附件现状待用户要求发布时联网复核；历史 Release 不代表当前本机 0.27.1。
 
 `npm start` 会构建并打开；`npm run package:mac` 生成 ZIP 和 SHA-256 文件。构建采用当前 Mac 的 CPU 架构，Intel 构建尚未验收。构建中现有的 WebKit 文件类型 API 弃用、IIFE 动态语言加载警告尚未全部消除。
 

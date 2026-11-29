@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.27.1 — KaTeX 安全补丁
+
+Mermaid 与 micromark-extension-math 统一使用项目直接依赖的 KaTeX 0.19.0，移除两份 0.16.47 及附带的 commander。Milkdown 和 Mermaid 版本不变。修正 PDF/PNG 中 Mermaid 数学标签错位，含 MathML 的 foreignObject 图表在原生输出时采用位图；HTML 保留 SVG 和 MathML。
+
 ## 0.27.0 — 主题与导出
 
 增加受限主题 CSS、本机字体、旧偏好迁移和重置。文件菜单增加离线 HTML、整篇 PNG 与可选 Pandoc DOCX。PDF 支持纸张选择、文件名页眉、页码和跨页表头。编辑和导出使用独立正文快照，保留已有原文往返与保存保护。仅本地交付。

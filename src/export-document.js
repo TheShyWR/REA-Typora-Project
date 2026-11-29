@@ -63,8 +63,10 @@ export async function createExport(view, name, readImage, format) {
     images.set(source, data); img.src = data;
     await img.decode();
   }
-  if (format === 'docx') {
-    for (const svg of article.querySelectorAll('svg')) {
+  if (format !== 'html') {
+    // WebKit's PDF drawing displaces MathML inside inline SVG foreignObjects.
+    const diagramsToRasterize = format === 'docx' ? 'svg' : 'svg:has(foreignObject math)';
+    for (const svg of article.querySelectorAll(diagramsToRasterize)) {
       const picture = new Image();
       picture.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svg));
       await picture.decode();

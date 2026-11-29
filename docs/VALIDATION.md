@@ -2,7 +2,7 @@
 
 ## 验证入口
 
-当前本地交付为 0.27.0；以下每个版本章节是该次验收记录，不代表本轮文档收尾重新执行了全部实机操作。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
+当前本地交付为 0.27.1；以下每个版本章节是该次验收记录，不代表本轮文档收尾重新执行了全部实机操作。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
 
 本机持久验证目录：`/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w`。测试脚本和样例留在该目录的 `outputs/0.*-validation/`，不放回源码仓库。仓库没有 `npm test`。
 
@@ -14,6 +14,15 @@ node --test outputs/0.*-validation/*.test.mjs
 0.26.0 的 Swift 入口为 `outputs/0.26.0-validation/main.swift`，编译时使用当前仓库的 DocumentStore、ImageAssets、ImageTransfer、Workspace、WorkspaceSearch、WorkspaceReplace、RecentDocuments；既有 0.8.0/0.11.0 Swift 检查分别覆盖保存监听和附件迁移。浏览器入口为 `outputs/0.26.0-validation/image-browser.mjs` 和 `outputs/0.25.0-validation/browser.mjs`，使用真实前端及原生桥替身，不能替代实机。
 
 实机先发现当前 Computer Use 工具并读取随附说明。本机已验证过 `node_repl + @oai/sky` 入口；同名 app 必须核对完整路径和 Web 资源 URL。内核重置或切换构建后重新绑定辅助函数，不能将开发副本的结果计为最终包验收。最终截图与状态保存在 `outputs/0.26.0-validation/computer-use-final.*`。
+
+## 0.27.1 KaTeX 依赖与公式导出（2026-11-29）
+
+验证目录为 `outputs/0.27.1-validation/`。原公告 GHSA-238p-pmpm-9mq7 影响 KaTeX >=0.11.0、<0.18.2。11 月 22 日 npm 报告中的五个包均关联该公告。0.27.1 对 mermaid 与 micromark-extension-math 定向使用根依赖 0.19.0；锁文件移除两份 KaTeX 0.16.47 与其两份 commander，其余锁定依赖版本相同。旧报告保留，当前全量 npm audit 未刷新。
+
+- 安装与成品：隔离目录干净安装通过，源码仓库随后使用独立缓存离线 npm ci 通过。npm ls、三个调用方的实际模块路径、micromark HTML 数学输出、锁文件和最终 app 的 JS 均已核对。版本 0.27.1 (28)，ZIP 完整性、严格 ad-hoc 签名、解压与构建目录比较通过。证据见 source-tree.txt、source-resolution.log、lock-delta.json。
+- 回归：110 项 JS、32 + 28 + 48 项 Swift 文件系统检查全部通过。包含实际依赖解析路径的回归在 dependency-security.test.mjs。Chromium 原生桥替身使用同一夹具比较旧版和新版的行内上标、块级分式与根号、Mermaid 的两个公式节点和导出 HTML；复杂样例的原有主题、资源错误、取消与保护输入检查通过。
+- Computer Use：按完整解压路径启动 `final-package/REA Markdown.app`，核对 AX 资源路径。用真实菜单生成 fixed.html、fixed.pdf、fixed.png 与真实 Pandoc 转换的 fixed.docx。HTML 含四个 MathML 节点；PDF 与 PNG 目检 x² 和 y³ 分别位于两个图框内；Word 包含两处原生公式及核对过的图表图片。系统打印预览可取消，保存前后样例字节一致。
+- 异常与修复：npm 首次仅重算锁文件仍保留旧条目，移除旧树条目后用独立的干净安装与运行时解析验证。默认缓存遇到 ENOTCACHED/EACCES，改用独立缓存；未动全局权限。首次原生 PDF/PNG 把 Mermaid 数学标签叠在图框外，改为对带 MathML foreignObject 的图使用已有位图路径，重建并目检通过。位图最大边长 2048 像素，HTML 保留矢量与语义数学。既有构建告警和 npm 的可选 fsevents 安装脚本提示仍在。本补丁未增加实体打印、全图型/全公式、旧系统或全量依赖公告验收。
 
 ## 0.27.0 主题与导出（2026-11-29）
 
