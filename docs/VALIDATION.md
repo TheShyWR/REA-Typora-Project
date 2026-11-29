@@ -1,5 +1,33 @@
 # 版本验收说明
 
+## 验证入口
+
+当前本地交付为 0.27.0；以下每个版本章节是该次验收记录，不代表本轮文档收尾重新执行了全部实机操作。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
+
+本机持久验证目录：`/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w`。测试脚本和样例留在该目录的 `outputs/0.*-validation/`，不放回源码仓库。仓库没有 `npm test`。
+
+```sh
+cd /Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w
+node --test outputs/0.*-validation/*.test.mjs
+```
+
+0.26.0 的 Swift 入口为 `outputs/0.26.0-validation/main.swift`，编译时使用当前仓库的 DocumentStore、ImageAssets、ImageTransfer、Workspace、WorkspaceSearch、WorkspaceReplace、RecentDocuments；既有 0.8.0/0.11.0 Swift 检查分别覆盖保存监听和附件迁移。浏览器入口为 `outputs/0.26.0-validation/image-browser.mjs` 和 `outputs/0.25.0-validation/browser.mjs`，使用真实前端及原生桥替身，不能替代实机。
+
+实机先发现当前 Computer Use 工具并读取随附说明。本机已验证过 `node_repl + @oai/sky` 入口；同名 app 必须核对完整路径和 Web 资源 URL。内核重置或切换构建后重新绑定辅助函数，不能将开发副本的结果计为最终包验收。最终截图与状态保存在 `outputs/0.26.0-validation/computer-use-final.*`。
+
+## 0.27.0 主题与导出（2026-11-29）
+
+验证目录为上述持久目录的 `outputs/0.27.0-validation/`。macOS 27.2.1 / 26B131，Apple Silicon。直接核对本机 Typora 1.9.4 / 7260 的原生导出菜单，使用同一 UTF-8 夹具输出 `typora-1.9.4-reference.pdf`（A4 七页）。独立实现使用不同字体和版式，分页数存在差异。
+
+- 自动化：最终 JS 109/109；三组既有 Swift 文件系统检查 32 + 28 + 48 全部通过（包括恢复原位的废纸篓夹具）。新增原生检查覆盖旧偏好迁移、保存与重置、无效纸张、图片字节、文档 token、外部路径/符号链接、缺图、损坏输入。程序包完成 ZIP 完整性、SHA-256、arm64、0.27.0 (27)、严格 ad-hoc 签名、解压与构建目录逐文件一致性检查。
+- Chromium / 桥替身：重跑 0.25 扩展与 0.26 图片流程。本批验证 CSS 拒绝、字体、带图片/公式/图表的 HTML、取消 PNG、缺图错误、源码模式恢复、保护输入和导出前后的原文。另在断网浏览器打开原生输出 `delivery.html`，检查图片原字节、57 行表格、两处公式、图表、目录跳转及零外部请求。
+- Computer Use：本轮重新发现 `node_repl + @oai/sky`，用完整路径启动 `final-package/REA Markdown.app`，核对 AX 里的 Web 资源路径。真实设置/菜单/保存面板验证本机字体、主题颜色、跨重启偏好及恢复默认。BOM/CRLF 与未知 HTML 在源码保护下拒绝排版导出，保存后原始字节一致。最终包编辑标记保存、撤销、重做、正常退出重开均核对磁盘，夹具恢复原字节。
+- `delivery-a4.pdf` 六页，`delivery-letter.pdf` 七页；最终两份逐页渲染与已目检的 13 张页面像素一致，Poppler 渲染无报错。核对中文、数学、Mermaid、可见的 56 行数据、重复表头、代码首尾、高图及正文末尾、文件名和连续页码。系统打印面板能预览并取消，本机未选打印机。整篇 PNG 为 900 × 6332。
+- Word：未安装标准路径 Pandoc 时显示选择面板，可取消。官方 Apple Silicon 3.6.4 ZIP 仅解压到验证目录。经源文件严格签名核验，从最终 app 选择该可执行文件成功导出 `release.docx`。Microsoft Word 实际打开。DOCX 的 57 行表格、2 个 Office Math 公式、2 张内嵌图片通过检查；高图原字节一致，流程图 PNG 的可见内容已检查。未逐页对照 Word 和原版版式。
+- 修复记录：首次 rsync 把开发副本误放进仓库 work/stage；逐字节核对后移除本轮误放文件，旧源码构建仅作基线。两项旧 VM 测试缺少新排版/纸张替身，保留原断言并补足替身。首版 PDF 批注外观流报错、末页空白且无跨页表头；改为 WebKit 正文分段绘制和 CoreGraphics 原生页眉页脚。第二版表格的亚像素取整造成个别页面只有一行，修正行边界并补充标题与图片连排。编译时发现的 CoreGraphics 方法名已按本机 SDK 修正。首轮强制写入 zh-CN 触发 Pandoc 缺少翻译数据，实际退出 3 且目标未写入；去掉无依据的语言标签后保留严格警告处理并通过转换。
+- 工具记录：原生打开面板首次粘贴未改路径，改读系统路径栏后精确设值。正常退出后的即时重连曾返回 App quit，重新连接并核对完整路径。系统路径未提供 pdftotext，改用 pypdf 提取并用 Poppler 渲染；pypdf 对 Quartz PDF 报个别 xref 偏移和数学字体解析提示，不以抽取文本单独判断视觉结果。Pandoc 下载首轮超时，续传完成后核对 ZIP 完整性；沙箱内签名验证曾报错，获准在宿主复核后通过。保留本批验证目录的候选、失败日志和对照文件。
+- 开放项：5 项低危是 2026-11-22 的审计快照。本轮沙箱 DNS 失败，自动审批拒绝将项目依赖清单送往公共 npm 公告服务，最新告警数量未知。正则、跨目录引用重写、整批回滚及中断恢复继续跟踪。任意 CSS、主题文件、未接入的 Pandoc 格式、代码语法着色的导出保真、全部公式/图型、极宽或单行超页表格、实体打印、实时切换系统外观、多版本 macOS 和长时性能均未全面验收。无新增完整 IME、断电、网络卷或跨进程并发验证。既有 WebKit 文件类型 API 弃用及 Vite 打包警告仍在。
+
 ## 0.26.0 文件与附件批次（2026-11-22）
 
 范围以 FILE_OPERATIONS.md 为准。重新读取本机 Typora 版本为 1.9.4 / 7260；本轮没有把所有文件操作重新逆向或逐项原版对照。
@@ -261,7 +289,9 @@ Apple Silicon 实机打开带 BOM 和 CRLF 的 80 行样例，源码保护生效
 - 发布 ZIP 附带 SHA-256 校验文件；实际启动检查针对与 ZIP 同一次构建的应用副本。
 - 保留原始初始化提交及原有 LICENSE；源码和发布包不含授权 token、原版分析转储或历史测试样例。
 
-## 已知限制
+## 0.5.0 发布时的已知限制（历史）
+
+现役限制以 [ROADMAP.md](ROADMAP.md)、[EXTENSIONS.md](EXTENSIONS.md) 和 [FILE_OPERATIONS.md](FILE_OPERATIONS.md) 为准。
 
 源码保护保守，部分普通 Markdown 格式也可能进入源码模式。保护文档暂不支持排版 PDF 导出。附件不自动清理；0.11.0 可在跨目录另存为时复制目录内相对图片，HTML、目录外引用等仍不支持。无多窗口、完整搜索替换、完整主题设置和正式签名公证。恢复草稿为本机明文，尚未离开 WebKit 的最后输入不能保证被快照捕获。
 

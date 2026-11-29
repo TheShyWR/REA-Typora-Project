@@ -7,7 +7,8 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
     let store = DocumentStore()
     let images = ImageAssets()
     var current: URL? { store.current }
-    private var pendingPrint: (id: Int, destination: URL?, temporary: URL)?
+    private var printRequest: Int?
+    private var chosenPandoc: URL?
     var dirty = false
     var ready = false
     var starting = true
@@ -36,10 +37,11 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         listFolder: path => invoke('listFolder', path),
         createDocument: () => invoke('createDocument'), createFolder: () => invoke('createFolder'),
         searchWorkspace: (query, matchCase, wholeWord) => invoke('searchWorkspace',query,matchCase,!!wholeWord), openSearch: path => invoke('openSearch',path),
-        preferences: () => invoke('preferences'), savePreferences: value => invoke('savePreferences',value),
+        fontFamilies: () => invoke('fontFamilies'), exportImage: (src, token) => invoke('exportImage',src,token),
+        png: bounds => invoke('png',bounds), exportFile: (format, html) => invoke('exportFile',format,html), preferences: () => invoke('preferences'), savePreferences: value => invoke('savePreferences',value),
         goToLine: count => invoke('goToLine',count), fileState: () => invoke('fileState'), reload: path => invoke('reload', path), rename: () => invoke('rename'),
         onFilesChanged: callback => window.__nativeFilesChanged = callback,
-        dirty: (value, text) => invoke('dirty',value,text), pdf: () => invoke('pdf'), print: () => invoke('print'),
+        dirty: (value, text) => invoke('dirty',value,text), pdfPaper: () => invoke('pdfPaper'), pdf: plan => invoke('pdf',plan), print: () => invoke('print'),
         copyMarkdown: text => invoke('copyMarkdown',text), plainText: () => invoke('plainText'),
         pickImage: () => invoke('pickImage'), importImages: (images, token) => invoke('importImages', images, token),
         ready: () => invoke('ready'), onAction: callback => window.__nativeAction = callback,
@@ -97,7 +99,7 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         section("REA Markdown", [("关于 REA Markdown","about",""),("写作设置…","preferences",","),("退出 REA Markdown","quit","q")])
         section("扩展", [("插入脚注","extensionFootnote",""),("插入正文目录","extensionTOC",""),("插入行内公式","extensionMath",""),("插入公式块","extensionMathBlock",""),("插入 Mermaid 图表","extensionDiagram",""),("表格：在后面插入行","formatTableRow",""),("表格：在后面插入列","formatTableColumn",""),("表格：删除当前行","formatTableDeleteRow",""),("表格：删除当前列","formatTableDeleteColumn",""),("表格：左对齐","formatTableLeft",""),("表格：居中","formatTableCenter",""),("表格：右对齐","formatTableRight","")])
         section("文件操作", [("移动当前文档…","moveDocument",""),("当前文档移到废纸篓…","trashDocument",""),("移动工作空间子目录…","moveFolder",""),("重命名工作空间子目录…","renameFolder",""),("子目录移到废纸篓…","trashFolder",""),("附件目录设置…","attachmentFolder",""),("选中图片的显示宽度…","imageSize",""),("文档历史…","documentHistory","")])
-        section("文件", [("新建","new","n"),("打开…","open","o"),("保存","save","s"),("另存为…","saveAs",""),("打开文件夹…","folder",""),("关闭工作空间","closeWorkspace",""),("在工作空间新建文档…","createDocument",""),("在工作空间新建文件夹…","createFolder",""),("刷新目录","refreshFolder",""),("定位当前文件","revealFile",""),("重命名当前文件…","rename",""),("插入图片…","image",""),("插入 YAML 元数据","frontMatter",""),("导出 PDF…","pdf",""),("打印…","print","p")])
+        section("文件", [("新建","new","n"),("打开…","open","o"),("保存","save","s"),("另存为…","saveAs",""),("打开文件夹…","folder",""),("关闭工作空间","closeWorkspace",""),("在工作空间新建文档…","createDocument",""),("在工作空间新建文件夹…","createFolder",""),("刷新目录","refreshFolder",""),("定位当前文件","revealFile",""),("重命名当前文件…","rename",""),("插入图片…","image",""),("插入 YAML 元数据","frontMatter",""),("导出 HTML…","html",""),("导出 PNG…","png",""),("导出 Word…","docx",""),("导出 PDF…","pdf",""),("打印…","print","p")])
         let recentItem = NSMenuItem(title:"最近打开",action:nil,keyEquivalent:""); recentItem.submenu = recentMenu
         menu.items.first(where:{ $0.submenu?.title == "文件" })?.submenu?.insertItem(recentItem,at:2)
         refreshRecentMenu()
@@ -233,17 +235,8 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         sender.reply(toOpenOrPrint: .success)
     }
     @objc private func printFinished(_ operation: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
-        guard let job = pendingPrint else { return }
-        pendingPrint = nil
-        guard let destination = job.destination else { reply(job.id,success); return }
-        defer { try? FileManager.default.removeItem(at:job.temporary) }
-        guard success else { reply(job.id,error:"PDF 分页生成失败。"); return }
-        do {
-            let data = try Data(contentsOf:job.temporary)
-            guard !data.isEmpty else { reply(job.id,error:"PDF 未生成。"); return }
-            try data.write(to:destination,options:.atomic)
-            reply(job.id,true)
-        } catch { reply(job.id,error:error.localizedDescription) }
+        guard let id = printRequest else { return }
+        printRequest = nil; reply(id,success)
     }
     func show(_ error: Error) { let alert = NSAlert(error:error); alert.runModal() }
     func windowShouldClose(_ sender: NSWindow) -> Bool { mayClose() }
@@ -560,32 +553,71 @@ final class EditorApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
                 var result = payload(store.savedText)
                 if let warning = store.historyWarning { result["recentWarning"] = [result["recentWarning"],warning].compactMap { $0 }.joined(separator:"；") }
                 reply(id,result)
-            case "pdf", "print":
-                guard pendingPrint == nil else { reply(id,error:"已有打印操作正在进行。"); return }
-                let info = NSPrintInfo.shared.copy() as! NSPrintInfo
-                info.horizontalPagination = .fit
-                info.verticalPagination = .automatic
-                info.isVerticallyCentered = false
+            case "fontFamilies": reply(id,NSFontManager.shared.availableFontFamilies.sorted())
+            case "exportImage":
+                guard args.count == 2, let source = args[0] as? String, let token = args[1] as? String else { throw ImageAssets.failure("缺少图片文档标识。") }
+                reply(id,try DocumentExport.image(source,assets:images,token:token))
+            case "exportFile", "png":
+                let format = method == "png" ? "png" : args.first as? String ?? ""
+                guard ["png","html","docx"].contains(format) else { throw ImageAssets.failure("不支持的导出格式。") }
+                if format == "docx", chosenPandoc == nil, DocumentExport.pandoc == nil {
+                    let choose = NSOpenPanel(); choose.title = "选择已安装的 Pandoc"
+                    choose.message = "Word 导出需要可信的 pandoc 可执行文件（支持 --sandbox）。本次运行将使用你选择的程序。"
+                    choose.canChooseDirectories = false; choose.allowsMultipleSelection = false
+                    guard choose.runModal() == .OK, let tool = choose.url else { reply(id,false); return }
+                    guard tool.lastPathComponent == "pandoc", FileManager.default.isExecutableFile(atPath:tool.path) else { throw ImageAssets.failure("请选择名为 pandoc 的可执行文件。") }
+                    chosenPandoc = tool
+                }
+                let executable = chosenPandoc ?? DocumentExport.pandoc
+                let panel = NSSavePanel(); panel.allowedFileTypes = [format]
+                panel.nameFieldStringValue = (current?.deletingPathExtension().lastPathComponent ?? "未命名") + "." + format
+                guard panel.runModal() == .OK, let url = panel.url else { reply(id,false); return }
+                guard url.pathExtension.lowercased() == format else { throw ImageAssets.failure("导出扩展名不匹配。") }
+                if format == "png" {
+                    guard let rect = args.first as? [String:Double], let x = rect["x"], let y = rect["y"], let width = rect["width"], let height = rect["height"],
+                          width > 0, height > 0, width <= 16384, height <= 16384, width * height <= 24_000_000 else { throw ImageAssets.failure("PNG 尺寸超过限制，请使用 PDF。") }
+                    let config = WKPDFConfiguration(); config.rect = CGRect(x:x,y:y,width:ceil(width),height:ceil(height))
+                    web.createPDF(configuration:config) { result in
+                        do { try DocumentExport.png(result.get()).write(to:url,options:.atomic); self.reply(id,true) }
+                        catch { self.reply(id,error:error.localizedDescription) }
+                    }
+                } else {
+                    guard args.count == 2, let html = args[1] as? String, html.utf8.count < 80*1024*1024 else { throw ImageAssets.failure("导出内容过大。") }
+                    DispatchQueue.global(qos:.userInitiated).async {
+                        do {
+                            let data = try format == "html" ? Data(html.utf8) : DocumentExport.word(html:html,executable:executable!)
+                            try data.write(to:url,options:.atomic); DispatchQueue.main.async { self.reply(id,true) }
+                        } catch { DispatchQueue.main.async { self.reply(id,error:error.localizedDescription) } }
+                    }
+                }
+            case "pdfPaper", "pdf":
+                let options = preferences.load()
+                var size = NSPrintInfo.shared.paperSize
+                switch options["paper"] as? String {
+                case "A4": size = CGSize(width:595.28,height:841.89)
+                case "Letter": size = CGSize(width:612,height:792)
+                default: break
+                }
+                if method == "pdfPaper" { reply(id,["width":size.width,"height":size.height]); return }
+                guard let plan = args.first as? [String:Any] else { throw ImageAssets.failure("缺少 PDF 分页信息。") }
                 let title = current?.deletingPathExtension().lastPathComponent ?? "未命名"
-                var destination: URL?
-                if method == "pdf" {
-                    let panel = NSSavePanel(); panel.allowedFileTypes = ["pdf"]; panel.nameFieldStringValue = title + ".pdf"
-                    guard panel.runModal() == .OK, let url = panel.url else { reply(id,false); return }
-                    destination = url
+                let panel = NSSavePanel(); panel.allowedFileTypes = ["pdf"]; panel.nameFieldStringValue = title + ".pdf"
+                guard panel.runModal() == .OK, let url = panel.url else { reply(id,false); return }
+                Task { @MainActor in
+                    do {
+                        try await DocumentExport.writePDF(web:web,plan:plan,paper:size,title:options["pdfHeader"] as? Bool == true ? title : nil,footer:options["pdfFooter"] as? Bool == true,to:url)
+                        reply(id,true)
+                    } catch { reply(id,error:error.localizedDescription) }
                 }
-                // Render to a unique temporary file before replacing any existing PDF.
-                let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
-                if destination != nil {
-                    info.jobDisposition = .save
-                    info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = temporary
-                }
+            case "print":
+                guard printRequest == nil else { reply(id,error:"已有打印操作正在进行。"); return }
+                let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+                info.horizontalPagination = .fit; info.verticalPagination = .automatic; info.isVerticallyCentered = false
                 let operation = web.printOperation(with:info)
-                // WebKit can supply a zero-sized printing view, yielding blank PDF pages.
                 operation.view?.frame = web.bounds
-                operation.jobTitle = title
-                operation.showsPrintPanel = destination == nil
-                operation.canSpawnSeparateThread = true
-                pendingPrint = (id,destination,temporary)
+                operation.jobTitle = current?.deletingPathExtension().lastPathComponent ?? "未命名"
+                operation.showsPrintPanel = true; operation.canSpawnSeparateThread = true
+                printRequest = id
                 operation.runModal(for:window,delegate:self,didRun:#selector(printFinished(_:success:contextInfo:)),contextInfo:nil)
             default: reply(id,error:"未知操作")
             }

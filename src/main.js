@@ -1,3 +1,5 @@
+import { createExport, pdfPages } from './export-document.js';
+import { themeColors } from './theme.js';
 import { sizedImageRemark, sizedImageSpec } from './image-size.js';
 import { extensionPlugin, tocTextHandler, insertExtension } from './extensions.js';
 import { extensionPreviews, waitForDiagrams } from './diagram-preview.js';
@@ -90,6 +92,9 @@ await crepe.create();
 editorRaw = raw;
 loading = false;
 const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+for (const family of await (api?.fontFamilies?.() || [])) {
+  $('pref-fontFamily').add(new Option(family, family));
+}
 const settings = createWritingSettings({
   read: () => api ? api.preferences() : Promise.resolve({ ...defaultWritingSettings }),
   write: value => api ? api.savePreferences(value) : Promise.resolve(value),
@@ -102,13 +107,17 @@ function applyWritingSettings(value) {
   document.body.classList.toggle('typewriter', value.typewriter);
   const fonts = { system: "-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif", serif: "'Songti SC', Georgia, serif", mono: 'ui-monospace, Menlo, monospace' };
   const style = document.documentElement.style;
-  style.setProperty('--writing-font', fonts[value.fontFamily]);
+  style.setProperty('--writing-font', fonts[value.fontFamily] || CSS.escape(value.fontFamily) + ', -apple-system, sans-serif');
+  let colors = {};
+  try { colors = themeColors(value.themeCSS); }
+  catch (error) { $('settings-status').textContent = error.message; }
+  for (const key of ['paper','ink','accent']) style.setProperty('--rea-' + key, colors[key] || '');
   style.setProperty('--writing-size', `${value.fontSize}px`);
   style.setProperty('--writing-line-height', value.lineHeight);
   style.setProperty('--writing-width', `${value.contentWidth}px`);
   for (const key of Object.keys(defaultWritingSettings)) {
     const field = $('pref-' + key);
-    if (key === 'typewriter') field.checked = value[key]; else field.value = value[key];
+    if (typeof defaultWritingSettings[key] === 'boolean') field.checked = value[key]; else field.value = value[key];
   }
   $('typewriter-toggle').setAttribute('aria-pressed', String(value.typewriter));
   updateSourceCaret();
@@ -116,13 +125,14 @@ function applyWritingSettings(value) {
 }
 systemTheme.addEventListener('change', () => applyWritingSettings(settings.value));
 await settings.load();
-for (const field of $('preferences').querySelectorAll('select,input')) field.onchange = async () => {
+for (const field of $('preferences').querySelectorAll('select,input,textarea')) field.onchange = async () => {
   const value = {};
   for (const [key, initial] of Object.entries(defaultWritingSettings)) {
     const input = $('pref-' + key);
     value[key] = typeof initial === 'boolean' ? input.checked : typeof initial === 'number' ? Number(input.value) : input.value;
   }
-  const controls = $('preferences').querySelectorAll('select,input,button');
+  try { themeColors(value.themeCSS); } catch (error) { $('settings-status').textContent = error.message; return; }
+  const controls = $('preferences').querySelectorAll('select,input,textarea,button');
   controls.forEach(control => { control.disabled = true; });
   if (await settings.change(value)) $('settings-status').textContent = '设置已保存';
   else applyWritingSettings(settings.value);
@@ -264,7 +274,7 @@ async function action(kind, file) {
   if ($('preferences').open && !['preferences', 'closePreferences', 'resetPreferences'].includes(kind)) return;
   if (importing) { $('status').textContent = '图片正在导入，请稍后再操作'; return; }
   if (busy) return;
-  if (composing && (kind.startsWith('extension') || kind.startsWith('format') || ['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','attachmentFolder','documentHistory','replaceWorkspace','imageSize','copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
+  if (composing && (kind.startsWith('extension') || kind.startsWith('format') || ['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','attachmentFolder','documentHistory','replaceWorkspace','imageSize','copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'html', 'png', 'docx', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
     $('status').textContent = '请先完成当前输入法候选字，再执行操作'; return;
   }
   busy = true;
@@ -446,18 +456,30 @@ async function action(kind, file) {
       $('status').textContent = '工作空间已关闭';
     } else if (kind === 'refreshFolder') await fileTree.refresh();
     else if (kind === 'revealFile') await fileTree.reveal();
-    else if (kind === 'pdf' || kind === 'print') {
-      const output = kind === 'print' ? '打印' : 'PDF 导出';
-      if (sourceMode && !(await toggleSource())) { $('status').textContent = `源码保护文档暂不支持排版${output}`; return; }
-      const focused = document.body.classList.contains('focus');
-      await waitForDiagrams();
-      if (focused) document.body.classList.toggle('focus');
-      document.body.classList.add('exporting');
+    else if (['html','png','docx','pdf','print'].includes(kind)) {
+      const wasSource = sourceMode;
+      if (sourceMode && !(await toggleSource())) { $('status').textContent = '源码保护文档暂不支持排版导出或打印'; return; }
+      let article, sheet, message;
+      const active = document.activeElement;
       try {
-        if (kind === 'print') $('status').textContent = await api.print() ? '打印操作已完成' : '已取消打印';
-        else $('status').textContent = await api.pdf() ? 'PDF 已导出' : '已取消导出';
+        await waitForDiagrams();
+        const output = await createExport(editorView(), name, src => ['pdf','print'].includes(kind) ? imageURL(src, imageToken) : api.exportImage(src, imageToken), kind);
+        article = output.article;
+        if (['pdf','png','print'].includes(kind)) {
+          sheet = document.createElement('style'); sheet.textContent = output.css;
+          document.head.append(sheet); document.body.append(article); document.body.classList.add('exporting');
+          await Promise.all([...article.querySelectorAll('img')].map(img => img.decode()));
+          await document.fonts.ready;
+        }
+        const result = kind === 'html' || kind === 'docx' ? await api.exportFile(kind, output.html)
+          : kind === 'png' ? await api.png(article.getBoundingClientRect().toJSON())
+          : kind === 'pdf' ? await api.pdf(pdfPages(article, await api.pdfPaper())) : await api.print();
+        message = result ? (kind === 'print' ? '打印操作已完成' : kind.toUpperCase() + ' 已导出') : (kind === 'print' ? '已取消打印' : '已取消导出');
+      } finally {
+        article?.remove(); sheet?.remove(); document.body.classList.remove('exporting');
+        if (wasSource) await toggleSource(); else active?.focus({ preventScroll: true });
       }
-      finally { document.body.classList.remove('exporting'); if (focused) document.body.classList.toggle('focus'); }
+      $('status').textContent = message;
     }
   } catch (error) { $('status').textContent = error.message; }
   finally { busy = false; if (pendingFilesChange) void checkFiles(); }

@@ -1,10 +1,10 @@
-export const defaultWritingSettings = { theme: 'light', fontFamily: 'system', fontSize: 16, lineHeight: 1.9, contentWidth: 900, typewriter: false };
+export const defaultWritingSettings = { theme: 'light', fontFamily: 'system', fontSize: 16, lineHeight: 1.9, contentWidth: 900, typewriter: false, themeCSS: '', paper: 'system', pdfHeader: false, pdfFooter: false };
 export function createWritingSettings({ read, write, apply, report }) {
   let value = { ...defaultWritingSettings }, saving = false;
   return {
     get value() { return value; },
     async load() {
-      try { value = await read(); }
+      try { value = { ...defaultWritingSettings, ...await read() }; }
       catch (error) { report('读取写作设置失败：' + error.message); }
       apply(value);
     },
