@@ -4,9 +4,7 @@ This is an independent project, not an official Typora distribution and not affi
 
 ## Application icon
 
-`native/Resources/AppIcon.icns` is the original icon from the locally installed Typora 1.9.4 application, included at the project owner's request. The Typora name and icon belong to their respective owners. This asset is **not covered by this project's MIT license**; this repository does not grant rights to Typora trademarks or artwork.
-
-No Typora executable, proprietary editor source, activation code or licensing system is included.
+The cyan folded-ribbon R on a graphite tile was created for REA Markdown. This public build uses the project's icon. Typora is a separate product and its name belongs to its respective owner.
 
 ## Open-source dependencies
 

@@ -2,7 +2,7 @@
 
 一个以 Typora 编辑体验为目标、分阶段实现的独立 macOS Markdown 编辑器。应用名称为 **REA Markdown**，使用 **Swift / AppKit + WKWebView + Milkdown Crepe**。目前可以在本机打开、编辑、保存 Markdown，并处理本地图片与图片剪贴板。
 
-**当前是可运行的阶段版本，不是完整 Typora 替代品。** 项目与 Typora 官方无隶属关系。图标采用项目所有者指定的 Typora 原版图标，资源归属和许可证边界见 [第三方声明](THIRD_PARTY_NOTICES.md)。
+**当前是可运行的阶段版本。** REA Markdown 独立开发，采用青蓝折带 R 图标。
 
 **当前源码版本：0.8.0。GitHub Release 安装包仍为 0.5.0。** 本次新增文件监听、外部变化提示与当前文件重命名；0.8.0 安装包可通过下面的命令在本地生成。
 
@@ -119,6 +119,6 @@ THIRD_PARTY_NOTICES.md     第三方归属与许可证边界
 
 ## 许可证与来源
 
-保留仓库原有 MIT 许可证，适用于本项目自有代码。Milkdown、Vite 及其依赖遵循各自许可证。Typora 图标不在本项目 MIT 授权范围内，详见 [第三方声明](THIRD_PARTY_NOTICES.md)。
+本项目自有代码与文档采用仓库 MIT 许可证。第三方依赖归属见 [第三方声明](THIRD_PARTY_NOTICES.md)。
 
 REA 用于早期本机架构与行为研究；它不是编辑器运行或构建依赖。本仓库不包含 Typora 专有程序、编辑器源代码或授权系统。
