@@ -114,6 +114,19 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         }
         section("REA Markdown", [("关于 REA Markdown","about",""),("写作设置…","preferences",","),("退出 REA Markdown","quit","q")])
         section("扩展", [("插入引用链接","extensionReferenceLink",""),("链接与脚注…","extensionReferences",""),("插入脚注","extensionFootnote",""),("插入正文目录","extensionTOC",""),("插入行内公式","extensionMath",""),("插入公式块","extensionMathBlock",""),("插入 Mermaid 图表","extensionDiagram",""),("表格：在后面插入行","formatTableRow",""),("表格：在后面插入列","formatTableColumn",""),("表格：删除当前行","formatTableDeleteRow",""),("表格：删除当前列","formatTableDeleteColumn",""),("表格：左对齐","formatTableLeft",""),("表格：居中","formatTableCenter",""),("表格：右对齐","formatTableRight","")])
+        section("表格", [
+            ("插入表格…","formatTableInsert",""),("上方插入行","formatTableRowBefore",""),("下方插入行","formatTableRow",""),
+            ("左侧插入列","formatTableColumnBefore",""),("右侧插入列","formatTableColumn",""),
+            ("上移当前行","formatTableUp",""),("下移当前行","formatTableDown",""),
+            ("左移当前列","formatTableMoveLeft",""),("右移当前列","formatTableMoveRight",""),
+            ("删除行","formatTableDeleteRow",""),("删除列","formatTableDeleteColumn",""),
+            ("复制表格 Markdown","formatTableCopy",""),("删除表格","formatTableDelete","")
+        ])
+        section("代码工具", [
+            ("编辑代码块…","formatCodeEdit",""),("复制代码块内容","formatCodeCopy",""),
+            ("选中行增加缩进","formatCodeIndent",""),("选中行减少缩进","formatCodeOutdent",""),
+            ("整块增加缩进","formatCodeIndentAll",""),("整块减少缩进","formatCodeOutdentAll","")
+        ])
         section("文件操作", [("移动当前文档…","moveDocument",""),("当前文档移到废纸篓…","trashDocument",""),("移动工作空间子目录…","moveFolder",""),("重命名工作空间子目录…","renameFolder",""),("子目录移到废纸篓…","trashFolder",""),("附件目录设置…","attachmentFolder",""),("选中图片的显示宽度…","imageSize",""),("文档历史…","documentHistory","")])
         section("文件", [("新建","new","n"),("新建窗口","newWindow","N"),("在新窗口打开…","openWindow","O"),("打开…","open","o"),("保存","save","s"),("另存为…","saveAs",""),("打开文件夹…","folder",""),("关闭工作空间","closeWorkspace",""),("在工作空间新建文档…","createDocument",""),("在工作空间新建文件夹…","createFolder",""),("刷新目录","refreshFolder",""),("定位当前文件","revealFile",""),("重命名当前文件…","rename",""),("插入图片…","image",""),("插入 YAML 元数据","frontMatter",""),("导出 HTML…","html",""),("导出 PNG…","png",""),("导出 Word…","docx",""),("导出 PDF…","pdf",""),("打印…","print","p")])
         let recentItem = NSMenuItem(title:"最近打开",action:nil,keyEquivalent:""); recentItem.submenu = recentMenu

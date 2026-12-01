@@ -5,6 +5,8 @@ import { extensionPlugin, tocTextHandler, insertExtension } from './extensions.j
 import { extensionPreviews, waitForDiagrams } from './diagram-preview.js';
 import { capturePosition } from './window-position.js';
 import { createSelectionMap } from './mode-selection.js';
+import { currentCodeBlock, editCode, insertSizedTable, inOneTable } from './block-tools.js';
+import { selectedRect } from '@milkdown/kit/prose/tables';
 import { runFormatting } from './formatting.js';
 import { Slice, Fragment } from '@milkdown/kit/prose/model';
 import { inlineStyleHandlers, inlineStyleMarks, inlineStyleRemark, maskInlineStyleTags } from './inline-styles.js';
@@ -379,8 +381,45 @@ for (const kind of ['paste', 'drop']) $('source').addEventListener(kind, event =
     $('status').textContent = '请切换到排版模式粘贴或拖入图片，源码模式可使用顶部“图片”按钮';
   }
 });
+function blockDialog(kind) {
+  const view = editorView(), state = view.state, revision = documentRevision;
+  const table = kind === 'formatTableInsert';
+  const dialog = $(table ? 'new-table' : 'edit-code-block');
+  if (!table) {
+    const block = currentCodeBlock(state);
+    if (!block) throw Error('请先将光标放在代码块中');
+    $('block-language').value = block.node.attrs.language;
+    $('block-body').value = block.node.textContent;
+  }
+  const form = dialog.querySelector('form'), error = dialog.querySelector('[role=status]');
+  error.textContent = '';
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (composing || view.composing) return;
+    try {
+      if (documentRevision !== revision || view.state.doc !== state.doc) throw Error('文档已变化，请重新打开');
+      const tr = table ? crepe.editor.action(ctx => insertSizedTable(ctx, state, $('table-rows').valueAsNumber, $('table-columns').valueAsNumber))
+        : editCode(state, $('block-language').value.trim(), $('block-body').value);
+      if (tr && !table) {
+        const block = tr.selection.$from.parent;
+        const doc = state.schema.topNodeType.create(null, block);
+        const parsed = crepe.editor.action(ctx => ctx.get(parserCtx)(ctx.get(serializerCtx)(doc)));
+        if (!parsed?.firstChild?.eq(block) || parsed.childCount !== 1) throw Error('该代码块无法原样保存，请使用源码模式');
+      }
+      dialog.close();
+      if (tr) {
+        view.dispatch(closeHistory(tr));
+        view.dispatch(closeHistory(view.state.tr).setMeta('addToHistory', false));
+      }
+      view.focus();
+    } catch (e) { error.textContent = e.message; }
+  };
+  dialog.querySelector('[data-cancel]').onclick = () => dialog.close();
+  dialog.addEventListener('close', () => { form.onsubmit = null; }, {once:true});
+  dialog.showModal();
+}
 async function action(kind, file) {
-  if ($('reference-dialog')?.open || $('inline-dialog')?.open) return;
+  if ($('new-table')?.open || $('edit-code-block')?.open || $('reference-dialog')?.open || $('inline-dialog')?.open) return;
   if ($('preferences').open && !['preferences', 'closePreferences', 'resetPreferences'].includes(kind)) return;
   if (importing) { $('status').textContent = '图片正在导入，请稍后再操作'; return; }
   if (busy) return;
@@ -503,7 +542,24 @@ async function action(kind, file) {
     else if (kind.startsWith('format')) {
       if (sourceMode) { $('status').textContent = '请切换到排版模式使用格式命令'; return; }
       if (kind === 'formatEditMarkers') { editInlineSpan(); return; }
-      if (!runFormatting(editorView(), kind)) $('status').textContent = '当前选区不适用此格式操作';
+      if (kind === 'formatTableInsert' || kind === 'formatCodeEdit') { blockDialog(kind); return; }
+      const view = editorView();
+      if (kind.startsWith('formatTable') && !inOneTable(view.state)) {
+        $('status').textContent = '请在同一张表格内选择单元格'; return;
+      }
+      if (kind === 'formatCodeCopy' || kind === 'formatTableCopy') {
+        let text;
+        if (kind === 'formatCodeCopy') {
+          const block = currentCodeBlock(view.state);
+          if (!block) throw Error('请先将光标放在代码块中');
+          text = block.node.textContent;
+        } else {
+          text = crepe.editor.action(ctx => ctx.get(serializerCtx)(view.state.schema.topNodeType.create(null, selectedRect(view.state).table)));
+        }
+        await api.copyMarkdown(text);
+        $('status').textContent = kind === 'formatCodeCopy' ? '已复制代码块正文' : '已复制表格 Markdown'; return;
+      }
+      if (!crepe.editor.action(ctx => runFormatting(view, kind, ctx))) $('status').textContent = '当前选区不适用此格式操作';
     }
     else if (kind === 'copyMarkdown') {
       const view = editorView(), source = $('source');
@@ -781,7 +837,7 @@ $('findbar').onkeydown = event => {
 };
 let resumeFocus;
 window.__nativeCloseState = () => {
-  if (busy || loading || composing || importing || $('inline-dialog').open || $('reference-dialog').open) return null;
+  if (busy || loading || composing || importing || $('inline-dialog').open || $('reference-dialog').open || $('new-table').open || $('edit-code-block').open) return null;
   const position = capturePosition(sourceMode,$('source'),editorView(),document.querySelector('main'));
   const dirty = raw !== saved;
   const result = {path:currentPath || '',dirty,position};

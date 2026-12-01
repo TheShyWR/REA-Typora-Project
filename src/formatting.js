@@ -1,4 +1,5 @@
-import { addRowAfter, addColumnAfter, deleteRow, deleteColumn } from '@milkdown/kit/prose/tables';
+import { addRowAfter, addColumnAfter, addColumnBefore, deleteRow, deleteColumn, deleteTable } from '@milkdown/kit/prose/tables';
+import { addBodyRow, moveTableLine, indentCode } from './block-tools.js';
 import { setBlockType, toggleMark, wrapIn, lift } from '@milkdown/kit/prose/commands';
 import { wrapInList, sinkListItem, liftListItem } from '@milkdown/kit/prose/schema-list';
 import { closeHistory } from '@milkdown/kit/prose/history';
@@ -97,12 +98,23 @@ function clearInlineStyles(state, dispatch) {
   return true;
 }
 
-export function formattingCommand(kind, schema) {
+export function formattingCommand(kind, schema, ctx) {
   const { nodes, marks } = schema;
   const heading = /^formatHeading([1-6])$/.exec(kind);
   if (heading) return setBlockType(nodes.heading, { level: Number(heading[1]) });
   const commands = {
-    formatTableRow: () => addRowAfter,
+    formatTableRow: () => ctx ? addBodyRow(ctx, false) : addRowAfter,
+    formatTableRowBefore: () => addBodyRow(ctx, true),
+    formatTableColumnBefore: () => addColumnBefore,
+    formatTableUp: () => moveTableLine(true, -1),
+    formatTableDown: () => moveTableLine(true, 1),
+    formatTableMoveLeft: () => moveTableLine(false, -1),
+    formatTableMoveRight: () => moveTableLine(false, 1),
+    formatTableDelete: () => deleteTable,
+    formatCodeIndent: () => indentCode(false, false),
+    formatCodeOutdent: () => indentCode(false, true),
+    formatCodeIndentAll: () => indentCode(true, false),
+    formatCodeOutdentAll: () => indentCode(true, true),
     formatTableColumn: () => addColumnAfter,
     formatTableDeleteRow: () => deleteRow,
     formatTableDeleteColumn: () => deleteColumn,
@@ -130,14 +142,14 @@ export function formattingCommand(kind, schema) {
   return commands[kind]?.();
 }
 
-export function runFormatting(view, kind) {
+export function runFormatting(view, kind, ctx) {
   if (view.composing) return false;
   const { state } = view;
   const { from, to, $from } = state.selection;
   let metadata = $from.parent.type.name === 'front_matter';
   state.doc.nodesBetween(from, to, node => { if (node.type.name === 'front_matter') metadata = true; });
   if (metadata) return false;
-  const command = formattingCommand(kind, state.schema);
+  const command = formattingCommand(kind, state.schema, ctx);
   if (!command) return false;
   const applied = command(state, tr => view.dispatch(closeHistory(tr)), view);
   if (applied) {

@@ -135,3 +135,9 @@ body.exporting { margin:0 }
 #reference-dialog select, #reference-dialog textarea { display: block; width: 100%; margin-top: 4px; }
 #reference-dialog textarea { font: 14px/1.6 ui-monospace, monospace; }
 .reference-actions { display: flex; gap: 8px; margin: 12px 0; }
+
+#new-table, #edit-code-block { color: inherit; background: var(--rea-paper, Canvas); }
+#edit-code-block { width: min(560px, 90vw); }
+#new-table label, #edit-code-block label { display: block; margin: .6em 0; }
+#new-table input, #edit-code-block input, #block-body { display: block; width: 100%; }
+#block-body { font: 14px/1.5 ui-monospace, monospace; white-space: pre; }
