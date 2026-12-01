@@ -128,3 +128,10 @@ body.exporting #app { display:none!important }
 body.exporting { margin:0 }
 #rea-output.pdf-layout :is(img,svg) { max-height:var(--figure-height); object-fit:contain }
 #rea-output.pdf-layout a { color:inherit }
+
+.ProseMirror span[data-ref-id] { color: var(--crepe-color-primary); text-decoration: underline; }
+.ProseMirror [data-ref-definition] { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+#reference-dialog { width: min(520px, 90vw); color: inherit; background: var(--rea-paper, Canvas); }
+#reference-dialog select, #reference-dialog textarea { display: block; width: 100%; margin-top: 4px; }
+#reference-dialog textarea { font: 14px/1.6 ui-monospace, monospace; }
+.reference-actions { display: flex; gap: 8px; margin: 12px 0; }

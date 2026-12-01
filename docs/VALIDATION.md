@@ -2,7 +2,7 @@
 
 ## 验证入口
 
-当前版本为 0.31.0；以下每个版本章节是该次验收记录，不代表本轮文档收尾重新执行了全部实机操作。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
+当前版本为 0.32.0；以下每个版本章节是该次验收记录，不代表本轮文档收尾重新执行了全部实机操作。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
 
 本机持久验证目录：`/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w`。测试脚本和样例留在该目录的 `outputs/0.*-validation/`，不放回源码仓库。仓库没有 `npm test`。
 
@@ -14,6 +14,16 @@ node --test outputs/0.*-validation/*.test.mjs
 0.26.0 的 Swift 入口为 `outputs/0.26.0-validation/main.swift`，编译时使用当前仓库的 DocumentStore、ImageAssets、ImageTransfer、Workspace、WorkspaceSearch、WorkspaceReplace、RecentDocuments；既有 0.8.0/0.11.0 Swift 检查分别覆盖保存监听和附件迁移。浏览器入口为 `outputs/0.26.0-validation/image-browser.mjs` 和 `outputs/0.25.0-validation/browser.mjs`，使用真实前端及原生桥替身，不能替代实机。
 
 实机先发现当前 Computer Use 工具并读取随附说明。本机已验证过 `node_repl + @oai/sky` 入口；同名 app 必须核对完整路径和 Web 资源 URL。内核重置或切换构建后重新绑定辅助函数，不能将开发副本的结果计为最终包验收。最终截图与状态保存在 `outputs/0.26.0-validation/computer-use-final.*`。
+
+## 0.32.0 链接与脚注（2026-12-01）
+
+证据在 `outputs/0.32.0-validation/`。本机 Typora 1.9.4 / 7260 打开同一份样例，完整式 `[One][Guide]` 和折叠式 `[guide][]` 显示为链接，快捷式 `[Guide]` 在该样例中显示为文字，可读到脚注正文。REA 对三种已解析引用均保留写法并解析共享目标，快捷式的这项显示差异保留记录。
+
+- JS 123/123，包括三组新增的定义命名空间、重复标签及首次定义选择、精确片段边界、非法编辑和嵌套脚注检查。既有 Swift 五组分别通过 32、21、28、48、27 项。
+- Chromium 实际前端与原生桥替身验证三种写法、HTML 中三个链接解析到修改后的 URL、⌘ 点击引用定位定义、定义改名拒绝、重复脚注循环与精确源码选区、两种模式撤销、混合换行保留、连续插入及重开。0.30 文档正则与 0.31 行内样式浏览器回归通过。
+- Computer Use 核对 0.32.0 (34) 最终解压包 `release-package/REA Markdown.app` 的完整 Web 资源路径。从原生菜单插入引用及脚注，保留选中文字；编辑共享地址后 ⌘Z 保存恢复整份原始文件，重做并保存后继续从脚注定义定位到第二处引用并修改脚注正文。重开两份文件，核对目标及正文。BOM、CRLF/LF/CR 混合且无末尾换行的源码保护样例编辑、撤销、保存均逐字节比对。
+- 候选版发现三个问题：定位选区晚于对话框关闭，应用后正文焦点未恢复，尾部光标段在连续插入时写成额外的 `<br />`。分别修正定位时机、提交后的焦点和定义插入位置。最终包的组合原文恰为一个引用、一个脚注和对应的两条定义，段间各一空行，未增加末尾换行。ZIP、严格 ad-hoc 签名、解压逐文件对比通过。
+- 片段编辑保持当前节点类型。未解析的引用按普通文字处理，成组改标签和跨文档引用补全尚未实现。混合行尾的面板编辑保持片段行数；需要增删行时可直接编辑源码。引用式图片及非规范拼写仍受原样往返检查。
 
 ## 0.31.0 行内语法与格式（2026-11-29）
 

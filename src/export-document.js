@@ -1,4 +1,5 @@
 import { DOMSerializer } from '@milkdown/kit/prose/model';
+import { exportReferenceLinks } from './references.js';
 import katex from 'katex';
 
 function math(value, displayMode) {
@@ -25,6 +26,7 @@ export async function createExport(view, name, readImage, format) {
   const article = document.createElement('article');
   article.id = 'rea-output';
   article.append(new DOMSerializer(serializers, DOMSerializer.marksFromSchema(schema)).serializeFragment(doc.content));
+  exportReferenceLinks(article, doc);
   article.querySelectorAll('pre[data-rea-frontmatter]').forEach(node => node.remove());
   const headings = [...article.querySelectorAll('h1,h2,h3,h4,h5,h6')];
   const originals = [...view.dom.querySelectorAll('h1,h2,h3,h4,h5,h6')];

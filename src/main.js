@@ -20,7 +20,9 @@ import { createWorkspaceSearch } from './workspace-search.js';
 import { imageURL, imageMarkdown } from './images.js';
 import { imageTransferPlan } from './image-transfer.js';
 import { importImageFiles } from './image-import.js';
-import { imageSchema } from '@milkdown/kit/preset/commonmark';
+import { referenceDefinition, referenceImages, referenceLink } from './references.js';
+import { showReferencePanel } from './reference-panel.js';
+import { imageSchema, remarkInlineLinkPlugin } from '@milkdown/kit/preset/commonmark';
 import { focusDecorations } from './focus.js';
 import { markdownProtection } from './safety.js';
 import { frontMatterNode, frontMatterRemark, frontMatterGuard, validFrontMatter, frontMatterError } from './front-matter.js';
@@ -97,6 +99,8 @@ crepe.editor.use($prose(() => inlineMarkers((range, side) => {
   if (!busy && !loading && !composing && !sourceMode) editInlineSpan(range, side);
 })));
 crepe.editor.use($prose(extensionPlugin)).use($prose(extensionPreviews));
+await crepe.editor.remove(remarkInlineLinkPlugin);
+crepe.editor.use(referenceDefinition).use(referenceLink).use(referenceImages);
 await crepe.create();
 originalRichState = {doc:editorView().state.doc,text:raw};
 editorRaw = raw;
@@ -376,7 +380,7 @@ for (const kind of ['paste', 'drop']) $('source').addEventListener(kind, event =
   }
 });
 async function action(kind, file) {
-  if ($('inline-dialog')?.open) return;
+  if ($('reference-dialog')?.open || $('inline-dialog')?.open) return;
   if ($('preferences').open && !['preferences', 'closePreferences', 'resetPreferences'].includes(kind)) return;
   if (importing) { $('status').textContent = '图片正在导入，请稍后再操作'; return; }
   if (busy) return;
@@ -452,6 +456,46 @@ async function action(kind, file) {
     else if (kind === 'closeFind') { $('findbar').hidden = true; syncSearch(); focusEditor(); }
     else if (kind === 'findNext' || kind === 'findPrevious') navigateSearch(kind === 'findNext' ? 1 : -1);
     else if (kind === 'replaceOne' || kind === 'replaceAll') replaceSearch(kind === 'replaceAll');
+    else if (kind === 'extensionReferences') {
+      const source = $('source'), view = editorView(), revision = documentRevision, before = raw;
+      const text = sourceMode ? source.value : raw;
+      const offset = sourceMode ? source.selectionStart : selectionMap()?.toSource(view.state.selection.from) ?? 0;
+      const selectedNode = view.state.selection.node;
+      const selectedDefinition = !sourceMode && selectedNode?.type.name === 'reference_definition' ? selectedNode.attrs.identifier : null;
+      const opened = showReferencePanel({ dialog: $('reference-dialog'), text, offset, selectedDefinition,
+        parse: value => crepe.editor.action(ctx => ctx.get(remarkCtx).parse(value)),
+        current: () => !composing && !view.composing && before === raw && revision === documentRevision,
+        reveal(entry) {
+          $('reference-dialog').close();
+          if (!sourceMode) { if (source.value !== raw) source.value = raw; sourceMode = true; showMode(); }
+          revealSourceHeading(source, entry.start, entry.end);
+        },
+        apply(next, entry, value) {
+          if (sourceMode) {
+            if (new Set(raw.match(/\r\n|[\r\n]/g)).size > 1 &&
+                value.split('\n').length !== entry.fragment.split('\n').length) {
+              throw Error('混合换行文件请保持片段行数，或在源码中直接编辑');
+            }
+            $('reference-dialog').close();
+            source.focus(); source.setSelectionRange(entry.start, entry.end);
+            if (!document.execCommand('insertText', false, value)) {
+              $('reference-dialog').showModal(); throw Error('源码替换未执行');
+            }
+            raw = sourceText(); refresh();
+          } else {
+            if (protectionReason(next)) throw Error('此写法需要源码保护，请定位到源码编辑');
+            const parsed = crepe.editor.action(ctx => ctx.get(parserCtx)(next));
+            if (!parsed || richSource(parsed) !== next) throw Error('排版保存会改变原文，请定位到源码编辑');
+            const tr = view.state.tr.replaceWith(0, view.state.doc.content.size, parsed.content);
+            view.dispatch(closeHistory(tr));
+            view.dispatch(closeHistory(view.state.tr).setMeta('addToHistory', false));
+            $('reference-dialog').close();
+            view.focus();
+          }
+        }
+      });
+      if (!opened) $('status').textContent = '当前文档没有可定位的链接或脚注';
+    }
     else if (kind.startsWith('extension')) {
       if (sourceMode) { $('status').textContent = '请切换到排版模式插入扩展语法'; return; }
       if (!insertExtension(editorView(), kind)) $('status').textContent = '当前选区不适用此操作';
@@ -737,7 +781,7 @@ $('findbar').onkeydown = event => {
 };
 let resumeFocus;
 window.__nativeCloseState = () => {
-  if (busy || loading || composing || importing || $('inline-dialog').open) return null;
+  if (busy || loading || composing || importing || $('inline-dialog').open || $('reference-dialog').open) return null;
   const position = capturePosition(sourceMode,$('source'),editorView(),document.querySelector('main'));
   const dirty = raw !== saved;
   const result = {path:currentPath || '',dirty,position};

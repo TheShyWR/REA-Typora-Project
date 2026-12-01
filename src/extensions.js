@@ -1,5 +1,5 @@
 import { defaultHandlers } from 'mdast-util-to-markdown';
-import { Plugin, TextSelection } from '@milkdown/kit/prose/state';
+import { Plugin, TextSelection, NodeSelection } from '@milkdown/kit/prose/state';
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
 import { closeHistory } from '@milkdown/kit/prose/history';
 
@@ -45,12 +45,24 @@ export function extensionPlugin() {
       if (!direct || node.type.name !== 'footnote_reference' || view.composing) return false;
       let target;
       view.state.doc.descendants((child, at) => {
-        if (child.type.name === 'footnote_definition' && child.attrs.label.toLowerCase() === node.attrs.label.toLowerCase()) target = at + 2;
+        if (target == null && child.type.name === 'footnote_definition' && child.attrs.label.toLowerCase() === node.attrs.label.toLowerCase()) target = at + 2;
       });
       if (target == null) return false;
       view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(target))).scrollIntoView().setMeta('addToHistory', false)); view.focus(); return true;
     },
     handleDOMEvents: { click(view, event) {
+      const reference = event.target.closest?.('span[data-ref-id]');
+      if (reference && event.metaKey && !view.composing) {
+        let target;
+        view.state.doc.descendants((node, pos) => {
+          if (target == null && node.type.name === 'reference_definition' && node.attrs.identifier === reference.dataset.refId) target = pos;
+        });
+        if (target != null) {
+          event.preventDefault();
+          view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, target)).scrollIntoView().setMeta('addToHistory', false));
+          view.focus(); return true;
+        }
+      }
       const anchor = event.target.closest?.('a[href^="#"]');
       if (!anchor || view.composing) return false;
       event.preventDefault();
@@ -62,18 +74,40 @@ export function extensionPlugin() {
   } });
 }
 
+function definitionPosition(doc) {
+  // The final empty paragraph is the editor's typing area and is omitted on save.
+  const last = doc.lastChild;
+  return last?.type.name === 'paragraph' && !last.content.size ? doc.content.size - last.nodeSize : doc.content.size;
+}
+
 export function insertExtension(view, kind) {
   if (view.composing) return false;
   const { state } = view, { schema, selection } = state;
   if (selection.$from.parent.type.name === 'front_matter') return false;
   let tr = state.tr;
-  if (kind === 'extensionFootnote') {
+  if (kind === 'extensionReferenceLink') {
+    const { $from, $to, from, to } = selection;
+    if (!$from.sameParent($to) || !$from.parent.isTextblock || $from.parent.type.spec.code) return false;
+    const markable = node => node.isText && !node.marks.some(m => ['link', 'reference_link', 'inlineCode'].includes(m.type.name));
+    if (from !== to && $from.parent.content.cut($from.parentOffset, $to.parentOffset).content.some(node => !markable(node))) return false;
+    const labels = new Set();
+    state.doc.descendants(node => { if (node.type.name === 'reference_definition') labels.add(node.attrs.identifier); });
+    let number = 1;
+    while (labels.has('ref-' + number)) number++;
+    const label = 'ref-' + number;
+    const mark = schema.marks.reference_link.create({ label, identifier: label, referenceType: 'full' });
+    if (from === to) tr.insert(from, schema.text('链接文字', [mark]));
+    else tr.addMark(from, to, mark);
+    const at = definitionPosition(tr.doc);
+    tr.insert(at, schema.nodes.reference_definition.create({ label, identifier: label, url: '' }));
+    tr.setSelection(NodeSelection.create(tr.doc, at));
+  } else if (kind === 'extensionFootnote') {
     const labels = new Set(); state.doc.descendants(n => { if (n.attrs.label) labels.add(n.attrs.label); });
     let number = 1; while (labels.has(String(number))) number++;
     const label = String(number);
-    if (!selection.$from.parent.inlineContent) return false;
-    tr.replaceSelectionWith(schema.nodes.footnote_reference.create({ label }));
-    const at = tr.doc.content.size;
+    if (!selection.$from.sameParent(selection.$to) || !selection.$from.parent.inlineContent || selection.$from.parent.type.spec.code) return false;
+    tr.insert(selection.to, schema.nodes.footnote_reference.create({ label }));
+    const at = definitionPosition(tr.doc);
     tr.insert(at, schema.nodes.footnote_definition.create({ label }, schema.nodes.paragraph.create(null, schema.text('脚注内容'))));
     tr.setSelection(TextSelection.create(tr.doc, at + 2, at + 6));
   } else if (kind === 'extensionMath') {
