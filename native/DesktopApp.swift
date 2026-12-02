@@ -40,6 +40,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        recoverBatch(onLaunch:true)
         launched = true
         if let icon = Bundle.main.url(forResource:"AppIcon",withExtension:"icns") { NSApp.applicationIconImage = NSImage(contentsOf:icon) }
         let defaults = UserDefaults.standard
@@ -123,9 +124,48 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
         app.reply(toOpenOrPrint:.success)
     }
 
+    private func batchReport(_ title: String, _ message: String) {
+        let alert = NSAlert(); alert.messageText = title
+        let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:540,height:220)); scroll.hasVerticalScroller = true
+        let text = NSTextView(frame:scroll.bounds); text.isEditable = false; text.string = message
+        text.isVerticallyResizable = true; text.textContainer?.widthTracksTextView = true
+        scroll.documentView = text; alert.accessoryView = scroll
+        alert.addButton(withTitle:"关闭"); alert.runModal()
+    }
+    private func recoverBatch(onLaunch: Bool) {
+        let journal = WorkspaceBatchJournal(recoveryDirectory:DocumentStore().recoveryDirectory)
+        do {
+            guard let record = try journal.inspect() else {
+                if !onLaunch { let panel = NSAlert(); panel.messageText = "没有待恢复的批量替换"; panel.runModal() }
+                return
+            }
+            let alert = NSAlert(); alert.messageText = "发现未结束的批量替换"
+            let count = record.files.filter { $0.phase == .armed }.count
+            alert.informativeText = record.root + "\n本批共 \(record.files.count) 个文件，\(count) 个需核对。恢复时逐个比较磁盘字节，跳过外部改写和正在使用的文件。"
+            alert.addButton(withTitle:"稍后"); alert.addButton(withTitle:"核对并回滚"); alert.addButton(withTitle:"保留当前文件…")
+            switch alert.runModal() {
+            case .alertSecondButtonReturn:
+                let report = try journal.recover(record.id) { url in
+                    if self.occupant(url,except:nil) != nil { throw ImageAssets.failure("请先关闭占用此文件的窗口，再重试恢复") }
+                }
+                batchReport("批量恢复结果",report)
+            case .alertThirdButtonReturn:
+                let confirm = NSAlert(); confirm.messageText = "保留磁盘现状并结束此批恢复？"
+                confirm.informativeText = "原文备份与路径清单将归档，仍可手动核对。"
+                confirm.addButton(withTitle:"取消"); confirm.addButton(withTitle:"归档原文备份")
+                if confirm.runModal() == .alertSecondButtonReturn {
+                    let archived = try journal.retain(record.id)
+                    batchReport("已保留当前文件","原文备份与恢复记录：" + archived.archive.path + "\njournal.json 的 files 数组依次对应 0.before、1.before 等原字节文件。" + (archived.leftovers.isEmpty ? "" : "\n另请核对临时路径：\n" + archived.leftovers.joined(separator:"\n")))
+                }
+            default: break
+            }
+        } catch { batchReport("批量恢复未完成",error.localizedDescription) }
+    }
+
     @objc func menuAction(_ item: NSMenuItem) {
         guard !deciding else { return }
         switch item.representedObject as? String {
+        case "recoverReplacement": recoverBatch(onLaunch:false)
         case "newWindow": create()
         case "openWindow":
             let panel = NSOpenPanel(); panel.allowedContentTypes = ["md","markdown","txt"].compactMap { UTType(filenameExtension:$0) }; panel.allowsMultipleSelection = true

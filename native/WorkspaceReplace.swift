@@ -2,6 +2,7 @@ import Foundation
 
 struct WorkspaceReplacement {
     struct Entry { let url: URL; let before: Data; let after: String; let count: Int; let example:String }
+    let root: URL
     let entries: [Entry]
     var count: Int { entries.reduce(0) { $0 + $1.count } }
     init(root: URL, query: String, replacement: String, caseSensitive: Bool, wholeWord: Bool = false, regex: Bool = false) throws {
@@ -52,26 +53,11 @@ struct WorkspaceReplacement {
             return complete
         }
         guard stats.limit.isEmpty, stats.skipped == 0 else { throw ImageAssets.failure("搜索有跳过或截断，请缩小工作空间后再替换，避免遗漏。") }
+        self.root = root.resolvingSymlinksInPath().standardizedFileURL
         self.entries = entries.sorted { $0.url.path < $1.url.path }
     }
-    func apply(historyRoot: URL) throws -> [String] {
-        // Revalidate the entire preview before the first write, then again at each commit.
-        for entry in entries {
-            guard entry.url.resolvingSymlinksInPath().standardizedFileURL.path == entry.url.path, (try? Data(contentsOf:entry.url)) == entry.before else { throw ImageAssets.failure("预览后文件已变化，未执行替换：" + entry.url.path) }
-        }
-        var completed = [String]()
-        do {
-            for entry in entries {
-                guard entry.url.resolvingSymlinksInPath().standardizedFileURL.path == entry.url.path else { throw ImageAssets.failure("路径变成符号链接，未写入：" + entry.url.path) }
-                let store = DocumentStore(recoveryDirectory:historyRoot)
-                store.current = entry.url; store.baseline = entry.before
-                _ = try store.save(entry.after,to:entry.url)
-                completed.append(entry.url.path)
-            }
-        } catch {
-            throw ImageAssets.failure("替换中止。已完成 \(completed.count)/\(entries.count) 个文件，旧版本已保存到文档历史。\n" + completed.joined(separator:"\n") + "\n失败原因：" + error.localizedDescription)
-        }
-        return completed
+    func apply(historyRoot: URL, checkTarget: (URL) throws -> Void = { _ in }) throws -> [String] {
+        try WorkspaceBatchJournal(recoveryDirectory:historyRoot).apply(self, checkTarget:checkTarget)
     }
 }
 

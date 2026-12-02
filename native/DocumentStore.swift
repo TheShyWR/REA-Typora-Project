@@ -96,13 +96,7 @@ final class DocumentStore {
     private static func fileError(_ message: String) -> NSError {
         NSError(domain:"DocumentStore",code:3,userInfo:[NSLocalizedDescriptionKey:message])
     }
-    @discardableResult
-    func save(_ text: String, to url: URL, exclusive: Bool = false) throws -> String? {
-        if url.standardizedFileURL == current?.standardizedFileURL {
-            guard let baseline, (try? Data(contentsOf: url)) == baseline else {
-                throw NSError(domain: "DocumentStore", code: 2, userInfo: [NSLocalizedDescriptionKey: "文件已被其他程序修改或删除，请另存为以保留两个版本。"])
-            }
-        }
+    static func saveBytes(_ text: String, baseline: Data?) throws -> Data {
         var output = text
         if let baseline {
             let previous = try Self.decode(baseline)
@@ -113,6 +107,16 @@ final class DocumentStore {
         var bytes = Data()
         if baseline?.starts(with: [0xef, 0xbb, 0xbf]) == true { bytes.append(contentsOf: [0xef, 0xbb, 0xbf]) }
         bytes.append(Data(output.utf8))
+        return bytes
+    }
+    @discardableResult
+    func save(_ text: String, to url: URL, exclusive: Bool = false) throws -> String? {
+        if url.standardizedFileURL == current?.standardizedFileURL {
+            guard let baseline, (try? Data(contentsOf: url)) == baseline else {
+                throw NSError(domain: "DocumentStore", code: 2, userInfo: [NSLocalizedDescriptionKey: "文件已被其他程序修改或删除，请另存为以保留两个版本。"])
+            }
+        }
+        let bytes = try Self.saveBytes(text, baseline:baseline)
         if !exclusive && FileManager.default.fileExists(atPath:url.path) {
             let old = try Data(contentsOf:url)
             if old != bytes { try recordVersion(old,for:url) }

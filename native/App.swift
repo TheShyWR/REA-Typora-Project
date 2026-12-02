@@ -127,7 +127,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
             ("选中行增加缩进","formatCodeIndent",""),("选中行减少缩进","formatCodeOutdent",""),
             ("整块增加缩进","formatCodeIndentAll",""),("整块减少缩进","formatCodeOutdentAll","")
         ])
-        section("文件操作", [("移动当前文档…","moveDocument",""),("当前文档移到废纸篓…","trashDocument",""),("移动工作空间子目录…","moveFolder",""),("重命名工作空间子目录…","renameFolder",""),("子目录移到废纸篓…","trashFolder",""),("附件目录设置…","attachmentFolder",""),("选中图片的显示宽度…","imageSize",""),("文档历史…","documentHistory","")])
+        section("文件操作", [("恢复中断的批量替换…","recoverReplacement",""),("移动当前文档…","moveDocument",""),("当前文档移到废纸篓…","trashDocument",""),("移动工作空间子目录…","moveFolder",""),("重命名工作空间子目录…","renameFolder",""),("子目录移到废纸篓…","trashFolder",""),("附件目录设置…","attachmentFolder",""),("选中图片的显示宽度…","imageSize",""),("文档历史…","documentHistory","")])
         section("文件", [("新建","new","n"),("新建窗口","newWindow","N"),("在新窗口打开…","openWindow","O"),("打开…","open","o"),("保存","save","s"),("另存为…","saveAs",""),("打开文件夹…","folder",""),("关闭工作空间","closeWorkspace",""),("在工作空间新建文档…","createDocument",""),("在工作空间新建文件夹…","createFolder",""),("刷新目录","refreshFolder",""),("定位当前文件","revealFile",""),("重命名当前文件…","rename",""),("插入图片…","image",""),("插入 YAML 元数据","frontMatter",""),("导出 HTML…","html",""),("导出 PNG…","png",""),("导出 Word…","docx",""),("导出 PDF…","pdf",""),("打印…","print","p")])
         let recentItem = NSMenuItem(title:"最近打开",action:nil,keyEquivalent:""); recentItem.submenu = recentMenu
         menu.items.first(where:{ $0.submenu?.title == "文件" })?.submenu?.insertItem(recentItem,at:2)
@@ -301,7 +301,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         guard !plan.entries.isEmpty else { return ["status":"没有需要替换的内容"] }
         let panel = NSAlert()
         panel.messageText = regex ? "按正则表达式替换工作空间？" : "替换工作空间中的文本？"
-        panel.informativeText = (whole ? "已启用全词。 " : "") + "\(plan.entries.count) 个文件，\(plan.count) 处改动。以下为每个文件的第一处改动。确认后逐文件备份并写入；中途失败会报告已完成的文件。"
+        panel.informativeText = (whole ? "已启用全词。 " : "") + "\(plan.entries.count) 个文件，\(plan.count) 处改动。以下为每个文件的第一处改动。确认后保存恢复记录并逐文件写入。中途失败时回滚仍与本批写入相符的文件。"
         let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:490,height:140)); scroll.hasVerticalScroller = true
         let preview = NSTextView(frame:scroll.bounds); preview.isEditable = false; preview.textContainer?.widthTracksTextView = true
         preview.string = plan.entries.map { $0.url.path + "（\($0.count) 处）\n" + $0.example }.joined(separator:"\n\n")
@@ -310,7 +310,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         guard panel.runModal() == .alertSecondButtonReturn else { return nil }
         try revalidateWindow()
         let completed: [String]
-        do { completed = try plan.apply(historyRoot:store.recoveryDirectory) }
+        do { completed = try plan.apply(historyRoot:store.recoveryDirectory) { try owner.checkTarget($0,except:self) } }
         catch {
             let report = NSAlert(); report.messageText = "跨文件替换未全部完成"
             let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:520,height:240)); scroll.hasVerticalScroller = true
