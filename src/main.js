@@ -20,6 +20,7 @@ import { sourceHeadings, revealSourceHeading } from './outline.js';
 import { createFileTree } from './file-tree.js';
 import { createWorkspaceSearch } from './workspace-search.js';
 import { imageURL, imageMarkdown } from './images.js';
+import { moveReferenceOffsets, planMoveReferences } from './move-references.js';
 import { imageTransferPlan } from './image-transfer.js';
 import { importImageFiles } from './image-import.js';
 import { referenceDefinition, referenceImages, referenceLink } from './references.js';
@@ -104,6 +105,34 @@ crepe.editor.use($prose(extensionPlugin)).use($prose(extensionPreviews));
 await crepe.editor.remove(remarkInlineLinkPlugin);
 crepe.editor.use(referenceDefinition).use(referenceLink).use(referenceImages);
 await crepe.create();
+const moveParser = crepe.editor.action(ctx => ctx.get(remarkCtx)().use(moveReferenceOffsets));
+const parseMoveSource = text => moveParser.parse(text);
+
+window.__nativePlanDocumentMove = ({ text, from, to, fromCanonical, toCanonical, sources, token }) => {
+  if (!busy || composing || !document.body.inert || currentPath !== from || imageToken !== token || raw !== text || saved !== text) {
+    throw Error('当前文档与移动快照不一致，请重新保存并移动');
+  }
+  return planMoveReferences(text, parseMoveSource, {
+    oldDocPath: fromCanonical ?? from, newDocPath: toCanonical ?? to,
+    movedFrom: fromCanonical ?? from, movedTo: toCanonical ?? to, copiedSources: sources
+  });
+};
+window.__nativePlanMoveReferences = (documents, movedFrom, movedTo, directory) => {
+  if (!busy || composing || !document.body.inert) throw Error('当前文件操作状态已变化，请重新规划');
+  let size = 0;
+  return documents.map(({ text, oldDocPath, newDocPath }) => {
+    let plan;
+    try { plan = planMoveReferences(text, parseMoveSource, { oldDocPath, newDocPath, movedFrom, movedTo, directory }); }
+    catch (error) { throw Error(oldDocPath + ' · ' + error.message); }
+    size += plan.text.length;
+    for (const warning of plan.warnings) size += warning.length;
+    for (const path of plan.paths) {
+      for (const value of Object.values(path)) size += value.length;
+    }
+    if (size > 8 * 1024 * 1024) throw Error('引用规划结果过大，请缩小工作空间');
+    return plan;
+  });
+};
 originalRichState = {doc:editorView().state.doc,text:raw};
 editorRaw = raw;
 loading = false;
@@ -438,7 +467,7 @@ async function action(kind, file) {
       if (raw !== saved) { $('status').textContent = '请先保存当前修改，再执行文件操作'; return; }
       const plan = kind === 'moveDocument' ? imageTransferPlan(raw, text => crepe.editor.action(ctx => ctx.get(remarkCtx).parse(text))) : undefined;
       const doc = await api[kind](plan);
-      if (doc) { await load(doc); await fileTree.refresh(true); if (doc.operationStatus) $('status').textContent = doc.operationStatus; }
+      if (doc) { if (typeof doc.text === 'string') await load(doc); await fileTree.refresh(true); if (doc.operationStatus) $('status').textContent = doc.operationStatus; }
     }
     else if (kind === 'imageSize') {
       if (sourceMode) { $('status').textContent = '请在排版模式选中一张图片'; return; }

@@ -33,8 +33,9 @@ final class ImageAssets {
     }
     func resolve(_ source: String, token requestedToken: String) throws -> URL {
         guard requestedToken == token, let document else { throw Self.failure("文档已切换或尚未保存。") }
+        let base = URL(fileURLWithPath:document.deletingLastPathComponent().path,isDirectory:true)
         let encoded = source.addingPercentEncoding(withAllowedCharacters:CharacterSet.urlFragmentAllowed.union(CharacterSet(charactersIn:"%#")))
-        guard !source.hasPrefix("//"), let encoded, let url = URL(string:encoded,relativeTo:document.deletingLastPathComponent().appendingPathComponent("",isDirectory:true))?.absoluteURL,
+        guard !source.hasPrefix("//"), let encoded, let url = URL(string:encoded,relativeTo:base)?.absoluteURL,
               url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else {
             throw Self.failure("无效的本地图片路径。")
         }

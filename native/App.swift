@@ -32,9 +32,19 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
       let id = 0; const pending = new Map();
       window.__nativeReply = (id, value, error) => { const p = pending.get(id); if (!p) return; pending.delete(id); error ? p.reject(new Error(error)) : p.resolve(value); };
       const invoke = (method, ...args) => new Promise((resolve, reject) => { const key = ++id; pending.set(key, {resolve, reject}); window.webkit.messageHandlers.desktop.postMessage({id:key,method,args}); });
+      const relocate = async (method, ...args) => {
+        const active = document.activeElement;
+        const inert = document.body.inert;
+        document.body.inert = true;
+        try { return await invoke(method,...args); }
+        finally {
+          document.body.inert = inert;
+          if (!inert && active?.isConnected) active.focus({preventScroll:true});
+        }
+      };
       window.desktop = {
-        moveDocument: plan => invoke('moveDocument',plan), trashDocument: () => invoke('trashDocument'),
-        moveFolder: () => invoke('moveFolder'), renameFolder: () => invoke('renameFolder'), trashFolder: () => invoke('trashFolder'),
+        moveDocument: plan => relocate('moveDocument',plan), trashDocument: () => invoke('trashDocument'),
+        moveFolder: () => relocate('moveFolder'), renameFolder: () => relocate('renameFolder'), trashFolder: () => invoke('trashFolder'),
         imageSize: width => invoke('imageSize',width),
         attachmentFolder: () => invoke('attachmentFolder'), documentHistory: () => invoke('documentHistory'),
         replaceWorkspace: (query,replacement,matchCase,wholeWord,regex) => invoke('replaceWorkspace',query,replacement,matchCase,!!wholeWord,!!regex),
@@ -290,6 +300,167 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         web.navigationDelegate = nil; window.contentView = nil
         owner.closed(self); ready = false; web = nil
     }
+    @MainActor private func moveCurrentDocument(sources: [String]) async throws -> [String:String]? {
+        guard let original = current, !dirty, let baseline = store.baseline, store.externalState() == "unchanged" else {
+            throw ImageAssets.failure("请先保存文档并处理外部修改，再移动。")
+        }
+        let token = images.token, root = workspace.root
+        let info = try URL(fileURLWithPath:original.path).resourceValues(forKeys:[.isSymbolicLinkKey,.fileResourceIdentifierKey])
+        guard info.isSymbolicLink != true, let identity = info.fileResourceIdentifier else { throw ImageAssets.failure("无法核对原文档标识。") }
+        let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false
+        panel.message = "选择目标目录。将修复可识别的相对引用，并复制原目录内的相对图片。"; panel.prompt = "移动到此处"
+        guard panel.runModal() == .OK, let directory = panel.url else { return nil }
+        let from = original.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.appendingPathComponent(original.lastPathComponent)
+        let target = directory.resolvingSymlinksInPath().standardizedFileURL.appendingPathComponent(original.lastPathComponent)
+        let parent = target.deletingLastPathComponent()
+        guard let parentID = try URL(fileURLWithPath:parent.path).resourceValues(forKeys:[.fileResourceIdentifierKey]).fileResourceIdentifier else {
+            throw ImageAssets.failure("无法核对目标目录标识。")
+        }
+        func revalidate() throws {
+            let parentInfo = try URL(fileURLWithPath:parent.path).resourceValues(forKeys:[.isDirectoryKey,.fileResourceIdentifierKey])
+            let disk = try URL(fileURLWithPath:original.path).resourceValues(forKeys:[.isSymbolicLinkKey,.fileResourceIdentifierKey])
+            guard ready, !starting, !dirty, current == original, images.token == token, workspace.root == root,
+                  store.baseline == baseline, store.externalState() == "unchanged", disk.isSymbolicLink != true,
+                  parentInfo.isDirectory == true, let liveParentID = parentInfo.fileResourceIdentifier, parentID.isEqual(liveParentID),
+                  let diskID = disk.fileResourceIdentifier, identity.isEqual(diskID),
+                  original.resolvingSymlinksInPath().standardizedFileURL.path == from.path,
+                  directory.resolvingSymlinksInPath().standardizedFileURL.path == target.deletingLastPathComponent().path else {
+                throw ImageAssets.failure("移动规划期间文档、工作空间或目标目录已变化，请重新操作。")
+            }
+            try owner.checkTarget(target,except:self)
+            if from != target && FileManager.default.fileExists(atPath:target.path) { throw ImageAssets.failure("目标已存在，未移动：" + target.path) }
+        }
+        try revalidate()
+        if from == target {
+            var result = payload(store.savedText); result["operationStatus"] = "位置未改变"; return result
+        }
+        let copies = try ImageTransfer.copiedMoveSources(sources,from:from)
+        let request: [String:Any] = ["from":original.path,"to":target.path,"fromCanonical":from.path,"toCanonical":target.path,
+                                     "text":try DocumentStore.decode(baseline),"sources":copies,"token":token]
+        let response = try await requestMovePlan("window.__nativePlanDocumentMove(request)",arguments:["request":request])
+        guard let rewrite = response as? [String:Any], let text = rewrite["text"] as? String, let count = rewrite["count"] as? Int,
+              count >= 0, let warnings = rewrite["warnings"] as? [String], let paths = rewrite["paths"] as? [[String:Any]] else {
+            throw ImageAssets.failure("文档引用规划结果无效，未移动。")
+        }
+        try revalidate()
+        var repairs: WorkspaceMoveReferences?
+        if let root, from.pathComponents.starts(with:root.pathComponents) {
+            repairs = try await prepareWorkspaceMoveReferences(root:root,source:from,target:target,directory:false)
+        }
+        if !warnings.isEmpty {
+            let alert = NSAlert(); alert.messageText = "以下引用需要手动核对"
+            alert.informativeText = warnings.joined(separator:"\n")
+            alert.addButton(withTitle:"取消"); alert.addButton(withTitle:"保留这些引用并移动")
+            guard alert.runModal() == .alertSecondButtonReturn else { return nil }
+        }
+        if let repairs, !confirmMoveRepairs(repairs,source:from,target:target) { return nil }
+        try revalidate()
+        try MoveReferencePathCheck.validate(paths,oldDoc:from,newDoc:target,source:from,target:target,directory:false)
+        let check: (URL) throws -> Void = { try self.owner.checkTarget($0,except:self) }
+        if let repairs {
+            try repairs.validateBeforeMove(recoveryDirectory:store.recoveryDirectory,checkTarget:check)
+        } else if let pending = try WorkspaceBatchJournal(recoveryDirectory:store.recoveryDirectory).inspect(),
+                  pending.files.contains(where:{ $0.path == from.path }) {
+            throw ImageAssets.failure("此文件仍在待恢复批次中，请先核对恢复记录。")
+        }
+        let result = try store.move(to:target,sources:copies,rewrittenText:text)
+        var status = result.status + " 文档内修复 \(count) 处引用。"
+        if let repairs, repairs.count > 0 {
+            if result.removedSource {
+                do {
+                    let completed = try repairs.apply(recoveryDirectory:store.recoveryDirectory,checkTarget:check)
+                    status += " 工作空间修复 \(completed.count) 个文件、\(repairs.count) 处引用。"
+                } catch {
+                    status += " 文档已从 \(from.path) 移至 \(target.path)，工作空间引用更新未完成：" + error.localizedDescription +
+                        "。请先处理待恢复批次，再核对以下路径和文档历史。\n" + repairs.changedPaths.joined(separator:"\n")
+                    showMoveReport("文档已移动，引用需核对",status)
+                }
+            } else { status += " 原路径未确认移除，工作空间入站引用保留原样。" }
+        }
+        if !result.removedSource { showMoveReport("目标已保存，原路径需核对",status) }
+        let warningCount = warnings.count + (repairs?.warnings.count ?? 0)
+        if warningCount > 0 { status += " 有 \(warningCount) 项引用需手动核对，见移动预览。" }
+        remember(target,replacing:result.removedSource ? original : nil)
+        images.setDocument(target); updateWatches(force:true); window.title = target.lastPathComponent
+        var doc = payload(store.savedText); doc["operationStatus"] = status
+        return doc
+    }
+
+    private func showMoveReport(_ title:String, _ message:String) {
+        let report = NSAlert(); report.messageText = title
+        let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:520,height:220)); scroll.hasVerticalScroller = true
+        let text = NSTextView(frame:scroll.bounds); text.isEditable = false; text.string = message
+        text.textContainer?.widthTracksTextView = true; scroll.documentView = text; report.accessoryView = scroll
+        report.addButton(withTitle:"关闭"); report.runModal()
+    }
+
+    func confirmMoveRepairs(_ repairs: WorkspaceMoveReferences, source: URL, target: URL) -> Bool {
+        guard !repairs.changedPaths.isEmpty || !repairs.warnings.isEmpty else { return true }
+        let panel = NSAlert()
+        panel.messageText = "移动并更新工作空间引用？"
+        panel.informativeText = source.path + "\n→ " + target.path +
+            "\n将修改 \(repairs.changedPaths.count) 份文档中的 \(repairs.count) 处地址。改写前会备份原文。若后续引用修复失败，已移动的项目仍在新位置。"
+        let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:520,height:165))
+        scroll.hasVerticalScroller = true
+        let text = NSTextView(frame:scroll.bounds)
+        text.isEditable = false; text.textContainer?.widthTracksTextView = true
+        text.string = (repairs.changedPaths + repairs.warnings).joined(separator:"\n")
+        scroll.documentView = text; panel.accessoryView = scroll
+        panel.addButton(withTitle:"取消"); panel.addButton(withTitle:"移动并更新")
+        return panel.runModal() == .alertSecondButtonReturn
+    }
+
+    @MainActor private func relocateFolder(from source: URL, to chosenTarget: URL, root: URL) async throws -> [String:String]? {
+        let target = try workspace.relocationDestination(source,to:chosenTarget)
+        let previous = current, token = images.token, baseline = store.baseline
+        let oldCanonical = previous?.resolvingSymlinksInPath().standardizedFileURL
+        let parentPath = target.deletingLastPathComponent().path
+        let parentID = try URL(fileURLWithPath:parentPath).resourceValues(forKeys:[.fileResourceIdentifierKey]).fileResourceIdentifier
+        let sourceID = try source.resourceValues(forKeys:[.fileResourceIdentifierKey]).fileResourceIdentifier
+        func validateWindow() throws {
+            guard ready, !starting, !dirty, workspace.root == root, current == previous, images.token == token,
+                  store.baseline == baseline, store.externalState() == "unchanged",
+                  let sourceID, let now = try URL(fileURLWithPath:source.path).resourceValues(forKeys:[.fileResourceIdentifierKey]).fileResourceIdentifier,
+                  now.isEqual(sourceID), let parentID, let parentNow = try URL(fileURLWithPath:parentPath).resourceValues(forKeys:[.fileResourceIdentifierKey]).fileResourceIdentifier,
+                  parentNow.isEqual(parentID) else { throw ImageAssets.failure("文档、工作空间或目录已变化，请重新选择。") }
+            try owner.checkDirectory(source,except:self)
+        }
+        try validateWindow()
+        let repairs = try await prepareWorkspaceMoveReferences(root:root, source:source, target:target, directory:true)
+        try validateWindow()
+        guard confirmMoveRepairs(repairs,source:source,target:target) else { return nil }
+        try validateWindow()
+        let check: (URL) throws -> Void = { try self.owner.checkTarget($0,except:self) }
+        try repairs.validateBeforeMove(recoveryDirectory:store.recoveryDirectory,checkTarget:check)
+        try workspace.relocate(source,to:target)
+        // The directory rename has committed. Report subsequent failures against its actual location.
+        var status = "目录已移动：" + source.path + " → " + target.path
+        let affected = oldCanonical.map { $0.path.hasPrefix(source.path + "/") } ?? false
+        if affected, let old = previous, let oldCanonical {
+            let moved = URL(fileURLWithPath:target.path + oldCanonical.path.dropFirst(source.path.count))
+            store.current = moved
+            do { try store.copyHistory(from:old,to:moved) }
+            catch { status += "；旧路径历史仍保留：" + error.localizedDescription }
+        }
+        do {
+            _ = try repairs.apply(recoveryDirectory:store.recoveryDirectory,checkTarget:check)
+            if let current, let bytes = repairs.expectedBytes(at:current.resolvingSymlinksInPath().standardizedFileURL) { store.baseline = bytes }
+            status += "；已更新 \(repairs.count) 处引用"
+        } catch {
+            status += "\n引用更新未完成。目录现位于 " + target.path +
+                "。请先处理待恢复批次，再核对下列路径和文档历史。\n" + error.localizedDescription + "\n" + repairs.changedPaths.joined(separator:"\n")
+            showMoveReport("目录已移动，引用需核对",status)
+        }
+        if !repairs.warnings.isEmpty { status += "；有 \(repairs.warnings.count) 项需手动核对，见移动预览" }
+        do { try recent.relocate(from:source,to:target); recentWarning = nil; refreshRecentMenu() }
+        catch { recentWarning = "目录已移动，但最近记录更新失败：" + error.localizedDescription }
+        if affected, let current { remember(current); images.setDocument(current); window.title = current.lastPathComponent }
+        session.expanded = []; updateWatches(force:true)
+        var result = current == nil ? [:] : payload(store.savedText)
+        result["operationStatus"] = status
+        return result
+    }
+
     private func confirmReplacement(_ plan:WorkspaceReplacement, root:URL, token:String, regex:Bool, whole:Bool) throws -> [String:Any]? {
         func revalidateWindow() throws {
             guard ready, workspace.root == root, images.token == token, !dirty, store.externalState() == "unchanged" else {
@@ -541,18 +712,12 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 let text = try store.versionText(versions[list.indexOfSelectedItem].id)
                 reply(id,payload(text))
             case "moveDocument":
-                guard let current, !dirty, store.externalState() == "unchanged" else { throw ImageAssets.failure("请先保存文档并处理外部修改，再移动。") }
                 guard let plan = args.first as? [String:Any], let sources = plan["sources"] as? [String], let issue = plan["issue"] as? String else { throw ImageAssets.failure("缺少附件迁移清单。") }
                 guard issue.isEmpty else { throw ImageAssets.failure(issue) }
-                let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false
-                panel.message = "选择目标目录；引用图片将复制，原附件保留。其他相对链接不会自动更新。"; panel.prompt = "移动到此处"
-                guard panel.runModal() == .OK, let directory = panel.url else { reply(id); return }
-                let target = directory.appendingPathComponent(current.lastPathComponent)
-                try owner.checkTarget(target,except:self)
-                let status = try store.move(to:target,sources:sources)
-                remember(target,replacing:FileManager.default.fileExists(atPath:current.path) ? nil : current)
-                images.setDocument(store.current); updateWatches(force:true); window.title = target.lastPathComponent
-                var result = payload(store.savedText); result["operationStatus"] = status; reply(id,result)
+                Task { @MainActor in
+                    do { self.reply(id,try await self.moveCurrentDocument(sources:sources) as Any? ?? NSNull()) }
+                    catch { self.reply(id,error:error.localizedDescription) }
+                }
             case "trashDocument":
                 guard let current, !dirty, store.externalState() == "unchanged", let baseline = store.baseline else { throw ImageAssets.failure("请先保存文档并处理外部修改。") }
                 let panel = NSAlert(); panel.messageText = "将当前文档移到废纸篓？"; panel.informativeText = current.path + "\n只移动文档，附件保留。可以从 Finder 废纸篓恢复。"
@@ -575,7 +740,6 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 try owner.checkDirectory(source,except:self)
                 let affected = current.map { $0.path.hasPrefix(source.path + "/") } ?? false
                 var target: URL?
-                var operationWarning = ""
                 if method == "trashFolder" {
                     let panel = NSAlert(); panel.messageText = "将整个目录移到废纸篓？"; panel.informativeText = source.path + "\n目录内全部文档和附件一起移动。其他文档指向此目录的链接不会自动更新。"
                     panel.addButton(withTitle:"取消"); panel.addButton(withTitle:"移到废纸篓")
@@ -587,11 +751,11 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 } else {
                     if method == "moveFolder" {
                         let destination = NSOpenPanel(); destination.canChooseDirectories = true; destination.canChooseFiles = false; destination.directoryURL = root
-                        destination.message = "选择工作空间内目标目录；目录内部链接保持，跨目录链接不会自动重写。"; destination.prompt = "移动"
+                        destination.message = "选择工作空间内的目标目录，移动前将检查受影响的文档与附件引用。"; destination.prompt = "移动"
                         guard destination.runModal() == .OK, let parent = destination.url else { reply(id); return }
                         target = parent.appendingPathComponent(source.lastPathComponent)
                     } else {
-                        let panel = NSAlert(); panel.messageText = "重命名目录"; panel.informativeText = "目录内部链接保持；其他文档指向此目录的链接不会自动更新。"
+                        let panel = NSAlert(); panel.messageText = "重命名目录"; panel.informativeText = "改名前将检查工作空间内受影响的相对引用。"
                         let input = NSTextField(string:source.lastPathComponent); input.frame = NSRect(x:0,y:0,width:320,height:24); panel.accessoryView = input
                         panel.addButton(withTitle:"重命名"); panel.addButton(withTitle:"取消"); panel.window.initialFirstResponder = input
                         guard panel.runModal() == .alertFirstButtonReturn else { reply(id); return }
@@ -599,21 +763,24 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                         guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains("\\"), !name.contains(":"), name.rangeOfCharacter(from:.controlCharacters) == nil, name == name.trimmingCharacters(in:.whitespacesAndNewlines), !["app","bundle","framework","plugin"].contains((name as NSString).pathExtension.lowercased()) else { throw ImageAssets.failure("目录名称无效。") }
                         target = source.deletingLastPathComponent().appendingPathComponent(name)
                     }
-                    try workspace.relocate(source,to:target!)
-                    if affected, let old = current {
-                        do { try store.copyHistory(from:old,to:URL(fileURLWithPath:target!.path + old.path.dropFirst(source.path.count))) }
-                        catch { operationWarning = "；目录已移动，但历史关联复制未完成，旧历史保留：" + error.localizedDescription }
+                    guard let target else { throw ImageAssets.failure("缺少目标目录。") }
+                    Task { @MainActor in
+                        do {
+                            let result = try await relocateFolder(from:source,to:target,root:root)
+                            reply(id,result as Any? ?? NSNull())
+                        } catch { reply(id,error:error.localizedDescription) }
                     }
+                    return
                 }
-                do { try recent.relocate(from:source,to:target); recentWarning = nil; refreshRecentMenu() } catch { recentWarning = "目录操作已完成，但最近记录更新失败：" + error.localizedDescription }
-                if affected, let old = current {
-                    store.current = target.map { URL(fileURLWithPath:$0.path + old.path.dropFirst(source.path.count)) }
-                    if store.current == nil { store.baseline = nil; UserDefaults.standard.removeObject(forKey:"lastDocumentPath") }
-                    else { remember(store.current!) }
-                    images.setDocument(store.current); window.title = store.current?.lastPathComponent ?? "未命名.md"
+                do { try recent.relocate(from:source,to:nil); recentWarning = nil; refreshRecentMenu() }
+                catch { recentWarning = "目录操作已完成，但最近记录更新失败：" + error.localizedDescription }
+                if affected {
+                    store.current = nil; store.baseline = nil
+                    UserDefaults.standard.removeObject(forKey:"lastDocumentPath")
+                    images.setDocument(nil); window.title = "未命名.md"
                 }
                 session.expanded = []; updateWatches(force:true)
-                var result = payload(store.savedText); result["operationStatus"] = method == "trashFolder" ? "目录已移到废纸篓；请核对其他文档的链接。" : "目录操作已完成；请核对跨目录链接。" + operationWarning; reply(id,result)
+                var result = payload(store.savedText); result["operationStatus"] = "目录已移到废纸篓；请核对跨目录链接。"; reply(id,result)
             case "replaceWorkspace":
                 guard let root = workspace.root, (3...5).contains(args.count), !dirty, store.externalState() == "unchanged",
                       let query = args[0] as? String, let replacement = args[1] as? String, let matchCase = args[2] as? Bool else { throw ImageAssets.failure("请先保存当前文档并选择工作空间。") }

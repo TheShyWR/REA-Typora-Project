@@ -2,7 +2,7 @@
 
 ## 验证入口
 
-当前版本为 0.34.0；以下每个版本章节是该次验收记录，不代表本轮文档收尾重新执行了全部实机操作。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
+当前版本为 0.35.0；以下每个版本章节是该次验收记录，不代表本轮文档收尾重新执行了全部实机操作。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
 
 本机持久验证目录：`/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w`。测试脚本和样例留在该目录的 `outputs/0.*-validation/`，不放回源码仓库。仓库没有 `npm test`。
 
@@ -11,9 +11,20 @@ cd /Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w
 node --test outputs/0.*-validation/*.test.mjs
 ```
 
-0.26.0 的 Swift 入口为 `outputs/0.26.0-validation/main.swift`，编译时使用当前仓库的 DocumentStore、ImageAssets、ImageTransfer、Workspace、WorkspaceSearch、WorkspaceReplace、RecentDocuments；既有 0.8.0/0.11.0 Swift 检查分别覆盖保存监听和附件迁移。浏览器入口为 `outputs/0.26.0-validation/image-browser.mjs` 和 `outputs/0.25.0-validation/browser.mjs`，使用真实前端及原生桥替身，不能替代实机。
+当前原生回归从仓库根运行 `zsh /Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w/outputs/0.35.0-validation/native.zsh`，其中包含 0.34 的回滚夹具和 0.35 的两组移动专项。浏览器入口为同目录 `browser.mjs`，使用实际前端与原生桥替身。
 
 实机先发现当前 Computer Use 工具并读取随附说明。本机已验证过 `node_repl + @oai/sky` 入口；同名 app 必须核对完整路径和 Web 资源 URL。内核重置或切换构建后重新绑定辅助函数，不能将开发副本的结果计为最终包验收。最终截图与状态保存在 `outputs/0.26.0-validation/computer-use-final.*`。
+
+## 0.35.0 移动后的引用修复（2026-12-03）
+
+证据位于 `outputs/0.35.0-validation/`，暂停检查点保留在 `checkpoint-428a88f/`。本机 Typora 1.9.4 / 7260 可识别相对链接，文件菜单包含“重新命名…”和“移到…”。执行移动对照时原版显示授权信息窗口，本轮对照止于入口。以下结果来自 REA。
+
+- JS 139/139，含 12 项地址规划专项。覆盖嵌套链接与图片、定义、规范宽度图片、编码和转义、片段与查询参数、路径歧义及容量限制。Chromium 实际编辑器解析器与桥替身通过移动回调及过期快照检查，0.30–0.33 浏览器回归通过。
+- 原生回归见 `native-run-j2KCExgw/`。既有五组 Swift 检查 32、21、28、48、27 项及 11 组批量故障检查通过。文档移动 18 项、工作空间移动 19 项通过，含占用、冲突、符号链接、失败回滚和历史校验。
+- 复现暂停时的清单差异：macOS 枚举器遇到符号链接后，手动跳过子树会漏掉紧随其后的真实目录。去掉多余跳过，并保留枚举器的包和隐藏项过滤。另修复原生打开面板下上级图片路径解析，以及目标尚未创建时 /private/tmp 与 /tmp 的目录别名问题。首次构建中 WebKit 选中了返回 Void 的重载，已改用异步返回值并实机验证。
+- 最终 0.35.0 (37) 解压后，通过 Computer Use 核对 `release-package/REA Markdown.app` 的完整 Web 资源 URL。取消预览后原字节一致；预览期间把入站文档原子替换成同内容新文件，提交被拒。重新预览后移动成功，修复当前文档 3 处地址及另外两份文档各 1 处，目录内图片复制、目录外图片继续指向原件。另一份排版样例复用同内容图片，重开可见两张图片。
+- 移动当前文档所在目录更新两份文档共 4 处，后续改名又更新 2 处。分别从随目录移动的窗口和引用该目录的窗口保存。核对路径解析、原图片与副本字节、BOM、混合行尾、无末尾换行、标题、查询参数、锚点和行内代码。另用只读目录使第二份入站文档拒写，报告显示新目录位置、首份引用回滚和第二份未写入。当前窗口继续在新位置保存。可用 `check-final.py` 核对归档结果。
+- ZIP 校验、严格 ad-hoc 签名与解压逐文件对比通过。位置变更和引用批次分别提交，恢复边界见 [文件操作说明](FILE_OPERATIONS.md)。本版仍需手动核对工作空间外的入站引用、绝对路径、任意 HTML、元数据及外部改名。
 
 ## 0.34.0 工作空间批量回滚与中断恢复（2026-12-01）
 

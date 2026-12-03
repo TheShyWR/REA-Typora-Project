@@ -73,12 +73,19 @@ final class Workspace {
               info.isDirectory == true || info.isRegularFile == true else { throw failure("请选择普通文件或目录。") }
         return url
     }
-    func relocate(_ source: URL, to target: URL) throws {
+    func relocationDestination(_ source: URL, to target: URL) throws -> URL {
         let source = try operationTarget(source.path)
-        let destination = try inside(target.path)
-        let parent = try destination.deletingLastPathComponent().resourceValues(forKeys:keys)
+        // macOS can standardize an existing /private/tmp parent even when the new child does not exist yet.
+        let folder = try inside(target.deletingLastPathComponent().path)
+        let destination = try inside(folder.appendingPathComponent(target.lastPathComponent).path)
+        let parent = try folder.resourceValues(forKeys:keys)
         guard parent.isDirectory == true, parent.isPackage != true,
               destination.path != root?.path, !destination.path.hasPrefix(source.path + "/") else { throw failure("目标目录无效，不能移入自身。") }
+        guard !FileManager.default.fileExists(atPath:destination.path) else { throw failure("目标已存在，未移动：" + destination.path) }
+        return destination
+    }
+    func relocate(_ source: URL, to target: URL) throws {
+        let destination = try relocationDestination(source,to:target)
         guard renameatx_np(AT_FDCWD,source.path,AT_FDCWD,destination.path,UInt32(RENAME_EXCL)) == 0 else { throw failure("移动失败：目标已存在、跨磁盘或目录不可写；未覆盖目标。") }
         observedDirectories = [root!]
     }

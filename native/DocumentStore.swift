@@ -178,18 +178,38 @@ extension DocumentStore {
         guard let current, let version = try versions(for:current).first(where:{ $0.id == id }) else { throw Self.fileError("历史版本不存在。") }
         return try Self.decode(version.bytes)
     }
+    struct MoveResult {
+        let status: String
+        let removedSource: Bool
+    }
     func move(to target: URL, sources: [String]) throws -> String {
+        try move(to:target,sources:sources,rewrittenText:savedText).status
+    }
+    func move(to target: URL, sources: [String], rewrittenText: String) throws -> MoveResult {
         guard let original = current, let originalBytes = baseline, externalState() == "unchanged" else { throw Self.fileError("请先保存并处理外部修改，再移动文档。") }
-        guard original.standardizedFileURL != target.standardizedFileURL else { return "位置未改变" }
-        guard (try original.resourceValues(forKeys:[.isSymbolicLinkKey])).isSymbolicLink != true else { throw Self.fileError("不移动符号链接文档。") }
+        guard original.standardizedFileURL != target.standardizedFileURL else { return MoveResult(status:"位置未改变",removedSource:false) }
+        let info = try original.resourceValues(forKeys:[.isSymbolicLinkKey,.isRegularFileKey,.fileResourceIdentifierKey])
+        guard info.isSymbolicLink != true, info.isRegularFile == true, let identity = info.fileResourceIdentifier else { throw Self.fileError("请选择普通文档进行移动。") }
+        let newlines: (UInt8) -> Bool = { $0 == 10 || $0 == 13 }
+        guard savedText.utf8.lazy.filter(newlines).elementsEqual(rewrittenText.utf8.lazy.filter(newlines)) else {
+            throw Self.fileError("引用规划会改变原文换行，未移动。")
+        }
         try recordVersion(originalBytes,for:original)
-        let status = try ImageTransfer(from:original,to:target,sources:sources).save(savedText,store:self,exclusive:true)
+        let transfer = try ImageTransfer(from:original,to:target,sources:sources)
+        let status = try transfer.save(rewrittenText,store:self,exclusive:true)
+        // Target commit succeeded. From here on the editor belongs to its new path.
+        // On a partial move, both versions and their paths remain available for reconciliation.
+        func partial(_ reason: String) -> MoveResult {
+            MoveResult(status:status + "；" + reason + "。目标：" + target.path + "，原路径：" + original.path + "。请核对两处文件及文档历史后再处理。",removedSource:false)
+        }
         do { try copyHistory(from:original,to:target) }
-        catch { return status + "；目标已保存，但历史关联复制失败，原文件和旧历史保留：" + error.localizedDescription }
-        // Copy first. If the old file changes or removal fails, preserve both and report it.
-        guard (try? Data(contentsOf:original)) == originalBytes else { return status + "；原文件在移动期间发生变化，已保留原文件和目标副本。" }
+        catch { return partial("历史关联复制失败，原文件和旧历史保留：" + error.localizedDescription) }
+        guard externalState() == "unchanged" else { return partial("目标文件在移动期间变化，原文件保留") }
+        let latest = try? URL(fileURLWithPath:original.path).resourceValues(forKeys:[.isSymbolicLinkKey,.fileResourceIdentifierKey])
+        guard latest?.isSymbolicLink != true, let latestID = latest?.fileResourceIdentifier, identity.isEqual(latestID),
+              (try? Data(contentsOf:original)) == originalBytes else { return partial("原文件在移动期间变化，已停止删除") }
         do { try FileManager.default.removeItem(at:original) }
-        catch { return status + "；目标已保存，但原文件未能删除：" + error.localizedDescription }
-        return "文档已移动；" + status + "；原附件保留以免影响其他文档。"
+        catch { return partial("原文件未能删除：" + error.localizedDescription) }
+        return MoveResult(status:"文档已移动；" + status + "；原附件保留以免影响其他文档。",removedSource:true)
     }
 }

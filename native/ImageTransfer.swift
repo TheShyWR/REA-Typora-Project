@@ -6,8 +6,8 @@ final class ImageTransfer {
     private let target: URL
     private let root: URL
     private var entries: [(URL,Data)] = []
-    private var reused = 0
-    private var createdFiles: [URL] = []
+    private var reused: [(URL,Data)] = []
+    private var createdFiles: [(url:URL, device:dev_t, inode:ino_t, expected:Data)] = []
     private var createdDirectories: [URL] = []
     private let fm = FileManager.default
     init(from original: URL, to target: URL, sources: [String]) throws {
@@ -36,12 +36,14 @@ final class ImageTransfer {
             }
             guard destination.standardizedFileURL != target.resolvingSymlinksInPath().standardizedFileURL else { throw Self.failure("图片目标与文档文件同名，未保存。") }
             guard seen.insert(destination.path).inserted else { continue }
-            let (data,_) = try ImageAssets.inspect(resolved)
+            let data: Data
+            do { data = try ImageAssets.inspect(resolved).0 }
+            catch { throw Self.failure("无法复制图片 " + source + "（" + resolved.path + "）：" + error.localizedDescription) }
             total += data.count
             guard total <= 100 * 1024 * 1024 else { throw Self.failure("一次另存为的本地图片总大小不能超过 100 MB。") }
             if fm.fileExists(atPath:destination.path) {
                 guard (try? Data(contentsOf:destination)) == data else { throw Self.failure("目标存在同名但内容不同的图片，未覆盖：" + relative.joined(separator:"/")) }
-                reused += 1
+                reused.append((destination,data))
             } else { entries.append((destination,data)) }
         }
     }
@@ -68,21 +70,58 @@ final class ImageTransfer {
                 try makeParents(destination.deletingLastPathComponent())
                 let fd = Darwin.open(destination.path,O_WRONLY | O_CREAT | O_EXCL,0o644)
                 guard fd >= 0 else { throw Self.failure("无法创建图片，未覆盖目标：" + destination.lastPathComponent) }
-                createdFiles.append(destination)
                 let handle = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+                var identity = stat()
+                guard fstat(fd,&identity) == 0 else { throw Self.failure("无法核对新附件标识，请核对：" + destination.path) }
+                createdFiles.append((destination,identity.st_dev,identity.st_ino,data))
                 try handle.write(contentsOf:data); try handle.close()
             }
-            let warning = try store.save(text,to:target,exclusive:exclusive)
-            return warning ?? (entries.isEmpty && reused == 0 ? "已保存" : "已另存为，复制 \(entries.count) 张图片，复用 \(reused) 张同内容图片")
-        } catch {
-            var remaining = false
-            for file in createdFiles.reversed() { do { try fm.removeItem(at:file) } catch { remaining = true } }
-            for directory in createdDirectories.reversed() {
-                do { if try fm.contentsOfDirectory(atPath:directory.path).isEmpty { try fm.removeItem(at:directory) } }
-                catch { remaining = true }
+            for (file,expected) in reused + entries {
+                guard file.resolvingSymlinksInPath().standardizedFileURL.path == file.path,
+                      (try? Data(contentsOf:file)) == expected else { throw Self.failure("目标附件在提交前变化，已停止保存：" + file.path) }
             }
-            if remaining { throw Self.failure(error.localizedDescription + "；部分新附件无法清理，请检查目标目录。") }
+            let warning = try store.save(text,to:target,exclusive:exclusive)
+            if let warning { return warning }
+            let summary = "复制 \(entries.count) 张图片，复用 \(reused.count) 张同内容图片"
+            if exclusive { return summary }
+            return entries.isEmpty && reused.isEmpty ? "已保存" : "已另存为，" + summary
+        } catch {
+            var remaining = [String]()
+            for file in createdFiles.reversed() {
+                var info = stat()
+                guard lstat(file.url.path,&info) == 0 else {
+                    if errno != ENOENT { remaining.append(file.url.path) }
+                    continue
+                }
+                guard file.url.resolvingSymlinksInPath().standardizedFileURL.path == file.url.path,
+                      info.st_dev == file.device, info.st_ino == file.inode,
+                      (try? Data(contentsOf:file.url)) == file.expected else { remaining.append(file.url.path); continue }
+                do { try fm.removeItem(at:file.url) } catch { remaining.append(file.url.path) }
+            }
+            for directory in createdDirectories.reversed() {
+                do {
+                    if directory.resolvingSymlinksInPath().standardizedFileURL.path == directory.path,
+                       try fm.contentsOfDirectory(atPath:directory.path).isEmpty { try fm.removeItem(at:directory) }
+                } catch { remaining.append(directory.path) }
+            }
+            if !remaining.isEmpty { throw Self.failure(error.localizedDescription + "；请核对目标附件：" + remaining.joined(separator:"\n")) }
             throw error
+        }
+    }
+}
+
+extension ImageTransfer {
+    // Only images inside the original document's directory tree are copied.
+    // Other relative images stay where they are and the front end rebases their URLs.
+    static func copiedMoveSources(_ sources: [String], from document: URL) throws -> [String] {
+        let parent = document.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        let prefix = parent.path == "/" ? "/" : parent.path + "/"
+        let images = ImageAssets()
+        images.setDocument(document)
+        return try sources.filter { source in
+            guard !source.isEmpty, !source.hasPrefix("#"), !source.hasPrefix("?"),
+                  !source.hasPrefix("/"), URLComponents(string:source)?.scheme == nil else { return false }
+            return try images.resolve(source,token:images.token).path.hasPrefix(prefix)
         }
     }
 }

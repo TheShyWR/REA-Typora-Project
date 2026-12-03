@@ -52,7 +52,9 @@ enum WorkspaceSearch {
             visited += 1
             if visited > 10000 || ProcessInfo.processInfo.systemUptime > deadline { limit = "达到扫描范围或时间上限，请缩小工作空间后重试"; break }
             guard let item = try? url.resourceValues(forKeys:keys) else { skipped += 1; continue }
-            if item.isSymbolicLink == true || item.isPackage == true { items.skipDescendants(); continue }
+            // The enumerator already skips package contents and never descends into links.
+            // Calling skipDescendants on a link can skip the next real directory on macOS.
+            if item.isSymbolicLink == true || item.isPackage == true { continue }
             guard item.isRegularFile == true, ["md","markdown","txt"].contains(url.pathExtension.lowercased()) else { continue }
             let resolved = url.resolvingSymlinksInPath().standardizedFileURL
             guard resolved.path.hasPrefix(prefix) else { skipped += 1; continue }

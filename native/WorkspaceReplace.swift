@@ -56,6 +56,10 @@ struct WorkspaceReplacement {
         self.root = root.resolvingSymlinksInPath().standardizedFileURL
         self.entries = entries.sorted { $0.url.path < $1.url.path }
     }
+    init(referenceRoot: URL, entries: [Entry]) {
+        self.root = referenceRoot
+        self.entries = entries.sorted { $0.url.path < $1.url.path }
+    }
     func apply(historyRoot: URL, checkTarget: (URL) throws -> Void = { _ in }) throws -> [String] {
         try WorkspaceBatchJournal(recoveryDirectory:historyRoot).apply(self, checkTarget:checkTarget)
     }
