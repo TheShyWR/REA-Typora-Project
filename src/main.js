@@ -291,7 +291,11 @@ async function load(doc) {
       view.focus(); document.querySelector('main').scrollTop = position.scroll;
     }
   }
-  $('status').textContent = (doc.duplicate ? '未保存的副本，请选择新文件名保存' : raw !== saved ? '已恢复未保存内容，请检查后保存' : (protectedSource ? '已载入 · 源码保护' : '已载入')) + (doc.recentWarning ? '；' + doc.recentWarning : '');
+  let message = protectedSource ? '已载入 · 源码保护' : '已载入';
+  if (doc.duplicate === 'import') message = '已导入新文稿，请核对后保存' + (protectedSource ? ' · 源码保护' : '');
+  else if (doc.duplicate) message = '未保存的副本，请选择新文件名保存';
+  else if (raw !== saved) message = '已恢复未保存内容，请检查后保存';
+  $('status').textContent = message + (doc.recentWarning ? '；' + doc.recentWarning : '');
 }
 function selectionMap() {
   return crepe.editor.action(ctx => createSelectionMap(raw, ctx.get(remarkCtx).parse(raw), ctx.get(editorViewCtx).state.doc));
@@ -452,7 +456,7 @@ async function action(kind, file) {
   if ($('preferences').open && !['preferences', 'closePreferences', 'resetPreferences'].includes(kind)) return;
   if (importing) { $('status').textContent = '图片正在导入，请稍后再操作'; return; }
   if (busy) return;
-  if (composing && (kind.startsWith('extension') || kind.startsWith('format') || ['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','attachmentFolder','documentHistory','replaceWorkspace','imageSize','copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'duplicate', 'html', 'png', 'docx', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
+  if (composing && (kind.startsWith('extension') || kind.startsWith('format') || ['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','attachmentFolder','documentHistory','replaceWorkspace','imageSize','copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'duplicate', 'importDocument', 'html', 'htmlPlain', 'odt', 'rtf', 'epub', 'png', 'docx', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
     $('status').textContent = '请先完成当前输入法候选字，再执行操作'; return;
   }
   busy = true;
@@ -664,6 +668,10 @@ async function action(kind, file) {
         refresh(); await fileTree.refresh(true); $('status').textContent = '文件已重命名，现有图片链接保持不变' + (result.recentWarning ? '；' + result.recentWarning : '');
       }
     }
+    else if (kind === 'importDocument') {
+      $('status').textContent = '正在导入…';
+      $('status').textContent = await api.importDocument() ? '已在新窗口导入' : '已取消导入';
+    }
     else if (kind === 'duplicate') await api.duplicate(raw);
     else if (kind === 'save' || kind === 'saveAs') await saveDocument(kind === 'saveAs');
     else if (kind === 'image') {
@@ -688,7 +696,7 @@ async function action(kind, file) {
       $('status').textContent = '工作空间已关闭';
     } else if (kind === 'refreshFolder') await fileTree.refresh();
     else if (kind === 'revealFile') await fileTree.reveal();
-    else if (['html','png','docx','pdf','print'].includes(kind)) {
+    else if (['html','htmlPlain','odt','rtf','epub','png','docx','pdf','print'].includes(kind)) {
       const wasSource = sourceMode;
       if (sourceMode && !(await toggleSource())) { $('status').textContent = '源码保护文档暂不支持排版导出或打印'; return; }
       let article, sheet, message;
@@ -703,10 +711,10 @@ async function action(kind, file) {
           await Promise.all([...article.querySelectorAll('img')].map(img => img.decode()));
           await document.fonts.ready;
         }
-        const result = kind === 'html' || kind === 'docx' ? await api.exportFile(kind, output.html)
+        const result = !['pdf','png','print'].includes(kind) ? await api.exportFile(kind === 'htmlPlain' ? 'html' : kind, output.html)
           : kind === 'png' ? await api.png(article.getBoundingClientRect().toJSON())
           : kind === 'pdf' ? await api.pdf(pdfPages(article, await api.pdfPaper())) : await api.print();
-        message = result ? (kind === 'print' ? '打印操作已完成' : kind.toUpperCase() + ' 已导出') : (kind === 'print' ? '已取消打印' : '已取消导出');
+        message = result ? (kind === 'print' ? '打印操作已完成' : (kind === 'htmlPlain' ? '无样式 HTML' : kind.toUpperCase()) + ' 已导出') : (kind === 'print' ? '已取消打印' : '已取消导出');
       } finally {
         article?.remove(); sheet?.remove(); document.body.classList.remove('exporting');
         if (wasSource) await toggleSource(); else active?.focus({ preventScroll: true });

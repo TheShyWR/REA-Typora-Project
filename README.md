@@ -1,4 +1,4 @@
-# REA Markdown · 0.36.0
+# REA Markdown · 0.37.0
 
 <img src="native/Resources/AppIcon.png" width="96" height="96" alt="REA Markdown 青蓝折带 R 图标">
 
@@ -6,7 +6,7 @@
 
 **当前是可运行的阶段版本。** REA Markdown 独立开发，采用青蓝折带 R 图标。
 
-**当前版本 0.36.0。** 在“文件”菜单中复制当前文稿、保存全部打开的文件，或在关闭窗口时保存修改。遇到取消或冲突时，已保存的文件会列在报告中。
+**当前版本 0.37.0。** “文件 → 导入…”可将 Word、OpenDocument、RTF、EPUB 和 HTML 转成独立的 Markdown 草稿。新增无样式 HTML、OpenDocument、RTF 和 EPUB 导出。
 
 [最新 Release](https://github.com/TheShyWR/REA-Typora-Project/releases/latest) · [版本与校验索引](docs/VERSIONS.md) · [版本记录](CHANGELOG.md) · [完成度](docs/PROGRESS.md) · [验收说明](docs/VALIDATION.md)
 
@@ -28,11 +28,18 @@
 - 跨文件搜索工作空间内已保存的 UTF-8 Markdown/文本，含嵌套目录、大小写选项、路径与行号预览，点击结果定位到源码。
 - 标准 YAML Front Matter 可与正文同时排版编辑，支持原样保存、插入、搜索与撤销；仍以安全往返检查为前提。
 - 文档大纲可在源码中选中对应标题，在排版中将光标移到标题开头，支持引用内标题与重名标题。支持段落专注以及排版、源码打字机模式；主题、字体、字号、行距和排版宽度可调整并跨重启保留。
-- “文件”菜单可导出正文 HTML、PNG、PDF 和 Word。PDF 可选系统纸张、A4 或 Letter，可在页眉显示文件名、在页脚显示当前页及总数。⌘P 使用系统打印面板。
+- “文件”菜单可导出正文 HTML、PNG、PDF、Word、ODT、RTF 和 EPUB。PDF 可选系统纸张、A4 或 Letter，可在页眉显示文件名、在页脚显示当前页及总数。⌘P 使用系统打印面板。
 
 ## 完成度与本地交付
 
-按本机 Typora 1.9.4 / 7260 的八项权重，0.36.0 的工程估计为 **70.25/100，约 70%（65%–75%）**，较 0.35.0 增加 0.50 个加权百分点。分项依据见 [完成度](docs/PROGRESS.md)。
+按本机 Typora 1.9.4 / 7260 的八项权重，0.37.0 的工程估计为 **71.09/100，约 71%（66%–76%）**，较 0.36.0 增加 0.84 个加权百分点。分项依据见 [完成度](docs/PROGRESS.md)。
+
+## 常用导入导出（0.37.0）
+
+- 选择“文件 → 导入…”，打开 `.docx`、`.odt`、`.rtf`、`.epub`、`.html` 或 `.htm`。新窗口显示转换结果。检查内容后按 ⌘S，选择一个新的 Markdown 文件名。导入不改动原件或当前未保存的文稿。
+- 文档中可识别的内嵌图片会作为数据地址写入 Markdown。HTML 也可读取文档目录内的相对图片。图片随正文保存，源码可能出现较长的 Base64 文本。转换会改变部分排版、替代文字或链接样式，建议保留原件。
+- “导出 HTML（无样式）…”保留正文结构、链接和内嵌图片，不写入主题 CSS。带样式 HTML 仍可单独导出。这两种导出均无需 Pandoc。
+- 导入及 Word、OpenDocument、RTF、EPUB 导出需要可信的本机 Pandoc。本版使用带 Lua 的 Apple Silicon 3.6.4 验收，安装包不附带转换器。未自动找到时，在选择面板中指定 `pandoc` 可执行文件，所有窗口仅在本次运行中共用该选择。限制及冲突处理见[文件操作说明](docs/FILE_OPERATIONS.md)。
 
 ## 文件与保存命令（0.36.0）
 

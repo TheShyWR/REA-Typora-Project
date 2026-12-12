@@ -2,7 +2,7 @@
 
 ## 验证入口
 
-当前版本为 0.36.0。以下按版本记录实际执行的验收。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
+当前版本为 0.37.0。以下按版本记录实际执行的验收。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
 
 本机持久验证目录：`/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w`。测试脚本和样例留在该目录的 `outputs/0.*-validation/`，不放回源码仓库。仓库没有 `npm test`。
 
@@ -11,11 +11,22 @@ cd /Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w
 node --test outputs/0.*-validation/*.test.mjs
 ```
 
-当前原生回归从仓库根运行 `zsh /Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w/outputs/0.36.0-validation/native.zsh`，其中包含 0.34 的回滚夹具、0.35 的两组移动专项和 0.36 的副本与冲突检查。同目录下运行 `zsh regress.zsh` 可执行 JS 测试和六组浏览器回归，`browser.mjs` 使用实际前端与原生桥替身。
+当前原生回归从仓库根运行 `zsh /Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w/outputs/0.37.0-validation/native.zsh`，其中包含 0.34 的回滚夹具、0.35 的两组移动专项、0.36 的副本与冲突检查，以及 0.37 的实际转换测试。同目录下运行 `zsh regress.zsh` 可执行 JS 测试和七组浏览器回归，`browser.mjs` 使用实际前端与原生桥替身。
 
-实机验收先发现当前会话的 Computer Use 接口并读取工具说明。0.36.0 使用 `cua_repl` 和 `cua.getApp(完整路径)`。新会话、内核重置或换包后，重新绑定目标并验证一次可撤回的界面操作。核对解压 app 路径及辅助功能树里的 Web 资源 URL，避免同名旧进程干扰。分别记录浏览器替身、原生测试和最终包实机结果。
+实机验收先发现当前会话的 Computer Use 接口并读取工具说明。0.37.0 使用 `cua_repl` 和 `cua.getApp(完整路径)`。新会话、内核重置或换包后，重新绑定目标并验证一次可撤回的界面操作。核对解压 app 路径及辅助功能树里的 Web 资源 URL，避免同名旧进程干扰。分别记录浏览器替身、原生测试和最终包实机结果。对照 Typora 时若出现信息窗口，可点正常的“关闭”按钮后重新核对当前文档，再继续原定步骤。若无法恢复操作，记录实际提示并及时告知用户，不改授权设置。
 
-把可重跑脚本、夹具、失败记录、解压包及公开回下载凭证及时放入本版持久目录。0.36.0 的最终包在 `release-package/`，发布回执在 `public/publication-receipt.json`，归档文件可用同目录下的 `check-final.py` 复核。更早的暂停说明记录当时状态。
+把可重跑脚本、夹具、失败记录、解压包及公开回下载凭证及时放入本版持久目录。0.37.0 的最终包在 `release-package/`，发布回执在 `public/publication-receipt.json`，归档文件可用同目录下的 `check-final.py` 复核。更早的暂停说明记录当时状态。
+
+## 0.37.0 常用导入导出（2026-12-12）
+
+证据在 `outputs/0.37.0-validation/`。原版对照在 `base/`，最终包实测在 `ui/`。Pandoc 使用 0.27.0 验收目录中的 Apple Silicon 3.6.4，重新核验签名后使用。未安装到系统路径。
+
+- 实测 Typora 1.9.4 / 7260。初次导入提示选择 Pandoc，临时指定工具后，正常关闭两次信息窗口，分别导入 DOCX 和中文 HTML。原版无样式 HTML 保留相对图片地址。Word 导入稿转 ODT 提示找不到图片，另从中文样例导出 EPUB 和 RTF。已把原版路径恢复为自动检测并重开偏好设置核对。补测“复制”生成独立未命名副本，关闭时提示保存。原版直接保存和保存副本两份 Markdown 均与 REA 中文 HTML 导入稿逐字节一致。
+- JS 139/139，Chromium 实际前端与桥替身七组通过，见 `regression-6OWLekoh/`。覆盖 HTML 样式隔离、四种文档导出、导入独立窗口请求、取消和失败、源码保护、模拟输入法组合态、内嵌图片。初版 HTML 残留空 style 属性，现跳过主题样式写入并复验。
+- Swift 既有五组 32、21、28、48、27 项，批量恢复 11 组、文档与目录移动 18、19 项、副本与保存 26 项通过。新专项 41 项见 `conversion-z4SUgw0x/`、`final-native.log`，含真实转换、恢复草稿、图片字节、损坏或空输入、越界图片、目标符号链接、外部改写、同内容换文件、删除、新建与转换失败。首次测试复用 URL 后读到过期文件标识，改为每次重建 URL 再核对，确认覆盖与冲突拒写均通过。
+- 最终 0.37.0 (39) 核对 `release-package/REA Markdown.app` 的完整 Web 资源地址。保持原窗口未保存，取消导入、取消选择转换器、导入损坏 DOCX（实际退出 63），原稿均保留。带图 DOCX 生成独立稿，拒绝覆盖正在使用的导入原件。取消 RTF 导出后无新文件。菜单导出带样式与无样式 HTML、PNG、DOCX、ODT、RTF、EPUB，保存导入稿，编辑、撤销并重开仍有图片。
+- 将导出的 ODT、RTF、EPUB、无样式 HTML 以及中文 HTML 分别导入并保存。核对压缩包内的正文与链接、RTF 图片、HTML 和导入后 Markdown 的图片数据，均与原 PNG 一致。实测 ODT 回导的替代文字为空，RTF 变为 image 且链接多一层斜体。另从相对图片原稿导出 EPUB 和无样式 HTML，源码加入自定义标签后拒绝导出，撤销后原件字节不变。最初未保存的原稿最终单独保存并核对，八窗全部关闭。
+- `check-final.py`、`final-check.log` 和 `native-ui.txt` 可复核归档。ZIP、严格 ad-hoc 签名、解压逐文件对比通过。其余格式、排版保真、不同阅读器、超大文档与转换中途取消仍有缺口。详见[文件说明](FILE_OPERATIONS.md)。
 
 ## 0.36.0 文件与保存命令（2026-12-12）
 

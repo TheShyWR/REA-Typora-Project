@@ -42,7 +42,8 @@ export async function createExport(view, name, readImage, format) {
     const nav = document.createElement('nav');
     for (const heading of headings) {
       const a = document.createElement('a'); a.textContent = heading.textContent; a.href = '#' + encodeURIComponent(heading.id);
-      a.style.marginLeft = (Number(heading.tagName.slice(1)) - 1) + 'em'; nav.append(a);
+      if (format !== 'htmlPlain') a.style.marginLeft = (Number(heading.tagName.slice(1)) - 1) + 'em';
+      nav.append(a);
     }
     p.replaceWith(nav);
   }
@@ -67,7 +68,7 @@ export async function createExport(view, name, readImage, format) {
   }
   if (format !== 'html') {
     // WebKit's PDF drawing displaces MathML inside inline SVG foreignObjects.
-    const diagramsToRasterize = format === 'docx' ? 'svg' : 'svg:has(foreignObject math)';
+    const diagramsToRasterize = ['pdf','png','print'].includes(format) ? 'svg:has(foreignObject math)' : 'svg';
     for (const svg of article.querySelectorAll(diagramsToRasterize)) {
       const picture = new Image();
       picture.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svg));
@@ -81,12 +82,14 @@ export async function createExport(view, name, readImage, format) {
       image.width = Math.ceil(box.width); image.alt = '图表'; svg.replaceWith(image);
     }
   }
-  const style = getComputedStyle(view.dom);
-  article.style.fontFamily = style.fontFamily; article.style.fontSize = style.fontSize;
-  article.style.lineHeight = String(parseFloat(style.lineHeight) / parseFloat(style.fontSize));
-  article.style.color = style.color;
-  article.style.backgroundColor = getComputedStyle(view.dom.closest('.milkdown')).backgroundColor;
-  article.style.setProperty('--accent', getComputedStyle(view.dom).getPropertyValue('--crepe-color-primary'));
+  if (format !== 'htmlPlain') {
+    const style = getComputedStyle(view.dom);
+    article.style.fontFamily = style.fontFamily; article.style.fontSize = style.fontSize;
+    article.style.lineHeight = String(parseFloat(style.lineHeight) / parseFloat(style.fontSize));
+    article.style.color = style.color;
+    article.style.backgroundColor = getComputedStyle(view.dom.closest('.milkdown')).backgroundColor;
+    article.style.setProperty('--accent', getComputedStyle(view.dom).getPropertyValue('--crepe-color-primary'));
+  }
   const css = `
     #rea-output {box-sizing:border-box;margin:0 auto;padding:32px;max-width:${getComputedStyle(document.querySelector('#editor')).maxWidth};overflow-wrap:anywhere}
     #rea-output :is(p,ul,ol,pre,blockquote,table,nav){margin-block:.7em}
@@ -100,12 +103,23 @@ export async function createExport(view, name, readImage, format) {
     #rea-output a{color:var(--accent)} #rea-output li[data-checked="true"]::marker{content:"☑ "} #rea-output li[data-checked="false"]::marker{content:"☐ "}
     @media print{#rea-output{color:black!important;background:white!important;max-width:none;padding:0} #rea-output img,#rea-output svg{max-height:8in;object-fit:contain} #rea-output a{color:inherit}}
   `;
-  const page = document.implementation.createHTMLDocument(name);
+  // The ODT and RTF writers otherwise insert the filename as an extra heading.
+  const page = document.implementation.createHTMLDocument(['odt','rtf'].includes(format) ? '' : name);
   const meta = page.createElement('meta'); meta.setAttribute('charset','utf-8'); page.head.prepend(meta);
   const policy = page.createElement('meta'); policy.httpEquiv = 'Content-Security-Policy';
   policy.content = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
   page.head.append(policy);
-  const sheet = page.createElement('style'); sheet.textContent = css; page.head.append(sheet);
+  if (format === 'htmlPlain') {
+    article.querySelectorAll('[style]').forEach(node => node.removeAttribute('style'));
+    article.querySelectorAll('style').forEach(node => node.remove());
+    article.querySelectorAll('nav a + a').forEach(link => link.before(document.createElement('br')));
+    for (const item of article.querySelectorAll('li[data-checked]')) {
+      (item.querySelector('p') || item).prepend(item.dataset.checked === 'true' ? '☑ ' : '☐ ');
+    }
+    policy.content = "default-src 'none'; img-src data:; base-uri 'none'; form-action 'none'";
+  } else {
+    const sheet = page.createElement('style'); sheet.textContent = css; page.head.append(sheet);
+  }
   page.body.append(article);
   return { html: '<!doctype html>\n' + page.documentElement.outerHTML, article, css };
 }

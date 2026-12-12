@@ -88,14 +88,66 @@ enum DocumentExport {
     static var pandoc: URL? {
         ["/opt/homebrew/bin/pandoc","/usr/local/bin/pandoc"].first(where:FileManager.default.isExecutableFile(atPath:)).map { URL(fileURLWithPath:$0) }
     }
-    static func word(html: String, executable: URL) throws -> Data {
+    static let importTypes = ["docx","odt","rtf","epub","html","htm"]
+    static let exportTypes = ["docx","odt","rtf","epub"]
+
+    // Only this fixed filter writes files. The document supplies neither code nor filenames.
+    // Read embedded media from Pandoc's in-memory bag without fetching missing resources.
+    private static func imageFilter(_ marker: String) -> String {
+        """
+        local count, total = 0, 0
+        function Image(img)
+          count = count + 1
+          local _, data = pandoc.mediabag.lookup(img.src)
+          local bytes = data or img.src
+          total = total + #bytes
+          assert(count <= 256 and total <= 32*1024*1024, "Image limit exceeded")
+          local file = assert(io.open(count .. (data and ".image" or ".url"), "wb"))
+          assert(file:write(bytes))
+          assert(file:close())
+          img.src = "\(marker)" .. count .. "x"
+          return img
+        end
+        """
+    }
+
+    static func importDocument(_ url: URL, executable: URL) throws -> String {
+        let ext = url.pathExtension.lowercased()
+        let info = try url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey])
+        guard importTypes.contains(ext), info.isRegularFile == true, let size = info.fileSize, size > 0, size <= 32*1024*1024 else {
+            throw ImageAssets.failure("请选择支持的非空文档，最大 32 MiB。")
+        }
+        let bytes = try Data(contentsOf:url)
+        guard bytes.count == size else { throw ImageAssets.failure("原件大小已变化，请重新导入。") }
+        if ext == "rtf" && !bytes.starts(with:Data("{\\rtf".utf8)) { throw ImageAssets.failure("RTF 文件头无效。") }
+        let data = try convert(bytes,from:ext == "htm" ? "html" : ext,to:"gfm-raw_html",executable:executable,source:url)
+        guard (try? Data(contentsOf:url)) == bytes else { throw ImageAssets.failure("导入期间原文件已变化，请重新导入。") }
+        guard let text = String(data:data,encoding:.utf8), !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+            throw ImageAssets.failure("未转换出可用的 Markdown 正文。")
+        }
+        return text
+    }
+
+    static func exportDocument(_ html: String, format: String, executable: URL) throws -> Data {
+        guard exportTypes.contains(format) else { throw ImageAssets.failure("不支持的导出格式。") }
+        return try convert(Data(html.utf8),from:"html",to:format,executable:executable,source:nil)
+    }
+
+    private static func convert(_ data: Data, from: String, to: String, executable: URL, source: URL?) throws -> Data {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
         defer { try? FileManager.default.removeItem(at:folder) }
-        let input = folder.appendingPathComponent("input.html"), output = folder.appendingPathComponent("output.docx")
-        try Data(html.utf8).write(to:input)
+        let input = folder.appendingPathComponent("input." + from), output = folder.appendingPathComponent("output." + to)
+        try data.write(to:input)
         let process = Process(); process.executableURL = executable; process.currentDirectoryURL = folder
-        process.arguments = ["--sandbox","--from=html","--to=docx","--fail-if-warnings","--output",output.path,input.path]
+        var arguments = ["--sandbox","--from=" + from,"--to=" + to,"--fail-if-warnings"]
+        let marker = "rea-" + UUID().uuidString + "-"
+        if source != nil {
+            let filter = folder.appendingPathComponent("images.lua")
+            try Data(imageFilter(marker).utf8).write(to:filter)
+            arguments += ["--wrap=none","--lua-filter=" + filter.path]
+        } else if to == "rtf" { arguments.append("--standalone") }
+        process.arguments = arguments + ["--output",output.path,input.path]
         let log = folder.appendingPathComponent("diagnostic.txt")
         try Data().write(to:log)
         let errors = try FileHandle(forUpdating:log); defer { try? errors.close() }
@@ -106,6 +158,58 @@ enum DocumentExport {
             let message = String(decoding:try errors.read(upToCount:2048) ?? Data(),as:UTF8.self)
             throw ImageAssets.failure("Pandoc 转换失败（退出码 \(process.terminationStatus)），目标未写入。" + message)
         }
-        return try Data(contentsOf:output)
+        guard let length = try output.resourceValues(forKeys:[.fileSizeKey]).fileSize, length > 0, length <= 80*1024*1024 else {
+            throw ImageAssets.failure("转换结果为空或超过 80 MiB。")
+        }
+        guard let source else { return try Data(contentsOf:output) }
+        guard length <= 32*1024*1024 else { throw ImageAssets.failure("导入的 Markdown 超过 32 MiB。") }
+        let assets = ImageAssets(); assets.setDocument(source)
+        let parts = try String(contentsOf:output,encoding:.utf8).components(separatedBy:marker)
+        var result = Data(parts[0].utf8)
+        for part in parts.dropFirst() {
+            guard let end = part.firstIndex(of:"x"), let id = Int(part[..<end]) else { throw ImageAssets.failure("图片标记无效。") }
+            let file = folder.appendingPathComponent("\(id).image")
+            let value: String
+            if FileManager.default.fileExists(atPath:file.path) {
+                let (image,type) = try ImageAssets.inspect(file)
+                value = "data:" + ImageAssets.formats[type.identifier]!.1 + ";base64," + image.base64EncodedString()
+            } else {
+                let address = try String(contentsOf:folder.appendingPathComponent("\(id).url"),encoding:.utf8)
+                guard from == "html" || address.hasPrefix("data:image/") else { throw ImageAssets.failure("文档中有未内嵌的图片，请先嵌入图片再导入。") }
+                value = try image(address,assets:assets,token:assets.token)
+            }
+            result.append(contentsOf:value.utf8)
+            result.append(contentsOf:part[part.index(after:end)...].utf8)
+            guard result.count <= 32*1024*1024 else { throw ImageAssets.failure("含图片的 Markdown 超过 32 MiB。") }
+        }
+        return result
+    }
+}
+
+/// Snapshot the confirmed destination before the background conversion.
+struct ExportTarget {
+    let url: URL
+    private let identity: NSObjectProtocol?
+    private let previous: Data?
+
+    init(_ destination: URL) throws {
+        // Panel URLs can retain resource values across an external replacement.
+        let url = URL(fileURLWithPath:destination.path)
+        self.url = url
+        guard FileManager.default.fileExists(atPath:url.path) else { identity = nil; previous = nil; return }
+        let info = try url.resourceValues(forKeys:[.fileResourceIdentifierKey,.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true, let id = info.fileResourceIdentifier,
+              let size = info.fileSize, size <= 80*1024*1024 else { throw ImageAssets.failure("请选择新文件名，不能覆盖此目标。") }
+        identity = id; previous = try Data(contentsOf:url)
+    }
+
+    func write(_ data: Data) throws {
+        if let identity {
+            let latest = try ExportTarget(url)
+            guard let next = latest.identity, identity.isEqual(next), latest.previous == previous else {
+                throw ImageAssets.failure("导出期间目标文件已变化，未覆盖。")
+            }
+        }
+        try DocumentStore.write(data,to:url,exclusive:previous == nil)
     }
 }

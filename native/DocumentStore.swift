@@ -5,6 +5,7 @@ import CryptoKit
 struct DuplicateOrigin: Codable {
     let path: String?
     let hasBOM: Bool
+    var importedFrom: String?
 }
 
 struct RecoveryDraft: Codable {
@@ -26,6 +27,9 @@ final class DocumentStore {
     var imageBase: URL? { current ?? duplicate?.path.map { URL(fileURLWithPath:$0) } }
     var displayName: String {
         if let current { return current.lastPathComponent }
+        if let source = duplicate?.importedFrom {
+            return URL(fileURLWithPath:source).deletingPathExtension().lastPathComponent + ".md"
+        }
         guard duplicate != nil else { return "未命名.md" }
         return (imageBase?.deletingPathExtension().lastPathComponent ?? "未命名") + " 副本.md"
     }
@@ -53,6 +57,10 @@ final class DocumentStore {
     func new() throws { try clearRecovery(); current = nil; baseline = nil; duplicate = nil }
     func startDuplicate(of source: DocumentStore, text: String) throws {
         duplicate = source.duplicate ?? DuplicateOrigin(path:source.current?.path,hasBOM:source.baseline?.starts(with:[0xef,0xbb,0xbf]) == true)
+        try checkpoint(text)
+    }
+    func startImport(from source: URL, text: String) throws {
+        duplicate = DuplicateOrigin(path:nil,hasBOM:false,importedFrom:source.path)
         try checkpoint(text)
     }
     func checkpoint(_ text: String) throws {
@@ -138,6 +146,14 @@ final class DocumentStore {
         }
         return first.isEqual(second)
     }
+    static func write(_ bytes: Data, to url: URL, exclusive: Bool) throws {
+        if exclusive {
+            let temporary = url.deletingLastPathComponent().appendingPathComponent(".rea-" + UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at:temporary) }
+            try bytes.write(to:temporary,options:.withoutOverwriting)
+            guard renameatx_np(AT_FDCWD,temporary.path,AT_FDCWD,url.path,UInt32(RENAME_EXCL)) == 0 else { throw Self.fileError("目标已存在或无法创建，未覆盖目标。") }
+        } else { try bytes.write(to: url, options: .atomic) }
+    }
     @discardableResult
     func save(_ text: String, to url: URL, exclusive: Bool = false) throws -> String? {
         if let current, Self.sameFile(url,current) {
@@ -155,12 +171,7 @@ final class DocumentStore {
             let old = try Data(contentsOf:url)
             if old != bytes { try recordVersion(old,for:url) }
         }
-        if exclusive {
-            let temporary = url.deletingLastPathComponent().appendingPathComponent(".rea-" + UUID().uuidString)
-            defer { try? FileManager.default.removeItem(at:temporary) }
-            try bytes.write(to:temporary,options:.withoutOverwriting)
-            guard renameatx_np(AT_FDCWD,temporary.path,AT_FDCWD,url.path,UInt32(RENAME_EXCL)) == 0 else { throw Self.fileError("目标已存在或无法创建，未覆盖目标。") }
-        } else { try bytes.write(to: url, options: .atomic) }
+        try Self.write(bytes,to:url,exclusive:exclusive)
         current = url; baseline = bytes; duplicate = nil
         // Once disk commit succeeds, cleanup failure must not roll back its image files.
         do { try clearRecovery(); return nil }

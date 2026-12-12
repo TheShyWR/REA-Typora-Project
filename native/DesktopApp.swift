@@ -27,6 +27,7 @@ struct EditorPosition: Codable {
 
 final class DesktopApp: NSObject, NSApplicationDelegate {
     let recent = RecentDocuments()
+    var chosenPandoc: URL?
     let recentMenu = NSMenu(title:"最近打开")
     private(set) var editors: [EditorWindow] = []
     private var launchURLs: [URL] = []
@@ -85,6 +86,14 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
         let editor = EditorWindow(owner:self,session:WindowSession(),recover:false)
         try editor.store.restore(draft,from:file)
         editor.dirty = true; editor.recoveredText = draft.text
+        editors.append(editor); editor.present()
+    }
+
+    func openImport(from url: URL, text: String) throws {
+        guard !deciding else { throw ImageAssets.failure("请先完成当前文件操作，再重新导入。") }
+        let editor = EditorWindow(owner:self,session:WindowSession(),recover:false)
+        try editor.store.startImport(from:url,text:text)
+        editor.dirty = true; editor.recoveredText = text
         editors.append(editor); editor.present()
     }
 

@@ -1,4 +1,5 @@
 import Cocoa
+import UniformTypeIdentifiers
 import WebKit
 
 final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WKNavigationDelegate, WKURLSchemeHandler {
@@ -15,7 +16,6 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
     let images = ImageAssets()
     var current: URL? { store.current }
     private var printRequest: Int?
-    private var chosenPandoc: URL?
     var dirty = false
     var ready = false
     var starting = true
@@ -49,6 +49,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         attachmentFolder: () => invoke('attachmentFolder'), documentHistory: () => invoke('documentHistory'),
         replaceWorkspace: (query,replacement,matchCase,wholeWord,regex) => invoke('replaceWorkspace',query,replacement,matchCase,!!wholeWord,!!regex),
         new: () => invoke('new'), open: file => invoke('open', file || null), openRecent: path => invoke('openRecent',path),
+        importDocument: () => invoke('importDocument'),
         duplicate: text => invoke('duplicate',text),
         save: (text, saveAs, images) => invoke('save',text,!!saveAs,images || {sources:[],issue:''}), folder: () => invoke('folder'),
         saveWorkspaceExpansion: (root, paths) => invoke('saveWorkspaceExpansion',root,paths),
@@ -146,7 +147,9 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
             ("重新载入","reload",""),("文档历史…","documentHistory",""),("重命名当前文件…","rename",""),("移动当前文档…","moveDocument",""),
             ("打开文件夹…","folder",""),("关闭工作空间","closeWorkspace",""),("在工作空间新建文档…","createDocument",""),
             ("在工作空间新建文件夹…","createFolder",""),("刷新目录","refreshFolder",""),("定位当前文件","revealFile",""),
-            ("插入图片…","image",""),("插入 YAML 元数据","frontMatter",""),("导出 HTML…","html",""),("导出 PNG…","png",""),
+            ("插入图片…","image",""),("插入 YAML 元数据","frontMatter",""),("导入…","importDocument",""),
+            ("导出 HTML…","html",""),("导出 HTML（无样式）…","htmlPlain",""),("导出 PNG…","png",""),
+            ("导出 OpenDocument…","odt",""),("导出 RTF…","rtf",""),("导出 EPUB…","epub",""),
             ("导出 Word…","docx",""),("导出 PDF…","pdf",""),("打印…","print","p")
         ])
         let recentItem = NSMenuItem(title:"最近打开",action:nil,keyEquivalent:""); recentItem.submenu = recentMenu
@@ -249,7 +252,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
     }
     func payload(_ text: String) -> [String: String] {
         var result = ["name":store.displayName, "text":text, "savedText":store.savedText, "imageToken":images.token]
-        if store.duplicate != nil { result["duplicate"] = "true" }
+        if let origin = store.duplicate { result["duplicate"] = origin.importedFrom == nil ? "true" : "import" }
         if let current { result["path"] = current.path }
         if let recentWarning { result["recentWarning"] = recentWarning }
         return result
@@ -276,7 +279,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
             }
             for (url, draft) in drafts {
                 let alert = NSAlert(); alert.messageText = draft.duplicate == nil ? "发现未保存的恢复草稿" : "发现未保存的文档副本"
-                alert.informativeText = (draft.path ?? draft.duplicate?.path.map { $0 + " 的副本" } ?? "未命名文档") + "\n恢复后不会改写原文件。保留将留待下次启动处理。"
+                alert.informativeText = (draft.path ?? draft.duplicate?.importedFrom ?? draft.duplicate?.path.map { $0 + " 的副本" } ?? "未命名文档") + "\n恢复后不会改写原文件。保留将留待下次启动处理。"
                 alert.addButton(withTitle:"恢复"); alert.addButton(withTitle:"保留，下次处理"); alert.addButton(withTitle:"丢弃草稿")
                 let choice = alert.runModal()
                 if choice == .alertFirstButtonReturn {
@@ -512,6 +515,28 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         updateWatches(force:true); return result
     }
 
+    private func choosePandoc() throws -> URL? {
+        if let tool = owner.chosenPandoc ?? DocumentExport.pandoc { return tool }
+        let panel = NSOpenPanel(); panel.title = "选择已安装的 Pandoc"
+        panel.message = "导入与文档转换需要可信的 pandoc 可执行文件（支持 --sandbox 和 Lua）。本次运行将使用你选择的程序。"
+        guard panel.runModal() == .OK, let tool = panel.url else { return nil }
+        guard tool.lastPathComponent == "pandoc", FileManager.default.isExecutableFile(atPath:tool.path) else {
+            throw ImageAssets.failure("请选择名为 pandoc 的可执行文件。")
+        }
+        owner.chosenPandoc = tool
+        return tool
+    }
+
+    private func checkExportTarget(_ url: URL) throws {
+        try owner.checkTarget(url,except:self)
+        for editor in owner.editors {
+            if let path = editor.store.duplicate?.importedFrom, DocumentStore.sameFile(url,URL(fileURLWithPath:path)) {
+                throw ImageAssets.failure("不能覆盖正在使用的导入原件，请选择其他文件名。")
+            }
+        }
+        if let current, DocumentStore.sameFile(url,current) { throw ImageAssets.failure("不能覆盖当前文档。") }
+    }
+
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame else { return }
         guard let body = message.body as? [String:Any], let id = body["id"] as? Int, let method = body["method"] as? String, let args = body["args"] as? [Any] else { return }
@@ -600,7 +625,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 if url == nil || saveAs {
                     let panel = NSSavePanel(); panel.allowedFileTypes = ["md"]; panel.nameFieldStringValue = store.displayName
                     if let origin { panel.directoryURL = origin.deletingLastPathComponent() }
-                    if store.duplicate != nil { panel.message = "请为副本选择新文件名，不覆盖已有文档。" }
+                    if store.duplicate != nil { panel.message = "请选择新文件名，不覆盖已有文档。" }
                     let copy = NSButton(checkboxWithTitle:"同时复制本地相对图片（保留路径，不覆盖不同内容）",target:nil,action:nil)
                     copy.state = .on; copy.frame = NSRect(x:0,y:0,width:430,height:28)
                     if origin != nil { panel.accessoryView = copy }
@@ -843,40 +868,54 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 if let warning = store.historyWarning { result["recentWarning"] = [result["recentWarning"],warning].compactMap { $0 }.joined(separator:"；") }
                 reply(id,result)
             case "fontFamilies": reply(id,NSFontManager.shared.availableFontFamilies.sorted())
+            case "importDocument":
+                let panel = NSOpenPanel(); panel.allowedContentTypes = DocumentExport.importTypes.compactMap { UTType(filenameExtension:$0) }
+                panel.message = "导入 Word、ODT、RTF、EPUB 或 HTML 到新窗口。图片将嵌入正文，HTML 仅读取文件目录内的相对图片和内嵌图片。"
+                guard panel.runModal() == .OK, let url = panel.url, let tool = try choosePandoc() else { reply(id,false); return }
+                Task { @MainActor in
+                    do {
+                        let text = try await Task.detached(priority:.userInitiated) {
+                            try DocumentExport.importDocument(url,executable:tool)
+                        }.value
+                        try owner.openImport(from:url,text:text)
+                        reply(id,true)
+                    } catch { reply(id,error:error.localizedDescription) }
+                }
             case "exportImage":
                 guard args.count == 2, let source = args[0] as? String, let token = args[1] as? String else { throw ImageAssets.failure("缺少图片文档标识。") }
                 reply(id,try DocumentExport.image(source,assets:images,token:token))
             case "exportFile", "png":
                 let format = method == "png" ? "png" : args.first as? String ?? ""
-                guard ["png","html","docx"].contains(format) else { throw ImageAssets.failure("不支持的导出格式。") }
-                if format == "docx", chosenPandoc == nil, DocumentExport.pandoc == nil {
-                    let choose = NSOpenPanel(); choose.title = "选择已安装的 Pandoc"
-                    choose.message = "Word 导出需要可信的 pandoc 可执行文件（支持 --sandbox）。本次运行将使用你选择的程序。"
-                    choose.canChooseDirectories = false; choose.allowsMultipleSelection = false
-                    guard choose.runModal() == .OK, let tool = choose.url else { reply(id,false); return }
-                    guard tool.lastPathComponent == "pandoc", FileManager.default.isExecutableFile(atPath:tool.path) else { throw ImageAssets.failure("请选择名为 pandoc 的可执行文件。") }
-                    chosenPandoc = tool
-                }
-                let executable = chosenPandoc ?? DocumentExport.pandoc
-                let panel = NSSavePanel(); panel.allowedFileTypes = [format]
-                panel.nameFieldStringValue = (current?.deletingPathExtension().lastPathComponent ?? "未命名") + "." + format
+                let needsPandoc = DocumentExport.exportTypes.contains(format)
+                guard ["png","html"].contains(format) || needsPandoc else { throw ImageAssets.failure("不支持的导出格式。") }
+                let executable = try needsPandoc ? choosePandoc() : nil
+                if needsPandoc && executable == nil { reply(id,false); return }
+                let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension:format) ?? .data]
+                panel.nameFieldStringValue = (store.displayName as NSString).deletingPathExtension + "." + format
                 guard panel.runModal() == .OK, let url = panel.url else { reply(id,false); return }
                 guard url.pathExtension.lowercased() == format else { throw ImageAssets.failure("导出扩展名不匹配。") }
+                try checkExportTarget(url)
+                let target = try ExportTarget(url)
                 if format == "png" {
                     guard let rect = args.first as? [String:Double], let x = rect["x"], let y = rect["y"], let width = rect["width"], let height = rect["height"],
                           width > 0, height > 0, width <= 16384, height <= 16384, width * height <= 24_000_000 else { throw ImageAssets.failure("PNG 尺寸超过限制，请使用 PDF。") }
                     let config = WKPDFConfiguration(); config.rect = CGRect(x:x,y:y,width:ceil(width),height:ceil(height))
                     web.createPDF(configuration:config) { result in
-                        do { try DocumentExport.png(result.get()).write(to:url,options:.atomic); self.reply(id,true) }
+                        do { try self.checkExportTarget(url); try target.write(DocumentExport.png(result.get())); self.reply(id,true) }
                         catch { self.reply(id,error:error.localizedDescription) }
                     }
                 } else {
                     guard args.count == 2, let html = args[1] as? String, html.utf8.count < 80*1024*1024 else { throw ImageAssets.failure("导出内容过大。") }
-                    DispatchQueue.global(qos:.userInitiated).async {
+                    Task { @MainActor in
                         do {
-                            let data = try format == "html" ? Data(html.utf8) : DocumentExport.word(html:html,executable:executable!)
-                            try data.write(to:url,options:.atomic); DispatchQueue.main.async { self.reply(id,true) }
-                        } catch { DispatchQueue.main.async { self.reply(id,error:error.localizedDescription) } }
+                            let data = try await Task.detached(priority:.userInitiated) {
+                                guard let executable else { return Data(html.utf8) }
+                                return try DocumentExport.exportDocument(html,format:format,executable:executable)
+                            }.value
+                            try checkExportTarget(url)
+                            try target.write(data)
+                            reply(id,true)
+                        } catch { reply(id,error:error.localizedDescription) }
                     }
                 }
             case "pdfPaper", "pdf":
