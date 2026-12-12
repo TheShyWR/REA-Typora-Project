@@ -2,12 +2,18 @@ import Foundation
 import Darwin
 import CryptoKit
 
+struct DuplicateOrigin: Codable {
+    let path: String?
+    let hasBOM: Bool
+}
+
 struct RecoveryDraft: Codable {
     let path: String?
     let baseline: Data?
     let text: String
     let ownerPID: Int32
     let updated: Date
+    var duplicate: DuplicateOrigin?
 }
 
 /// Disk state is independent of the web editor; the baseline is exact saved bytes.
@@ -16,6 +22,13 @@ final class DocumentStore {
     private(set) var historyWarning: String?
     var current: URL?
     var baseline: Data?
+    private(set) var duplicate: DuplicateOrigin?
+    var imageBase: URL? { current ?? duplicate?.path.map { URL(fileURLWithPath:$0) } }
+    var displayName: String {
+        if let current { return current.lastPathComponent }
+        guard duplicate != nil else { return "未命名.md" }
+        return (imageBase?.deletingPathExtension().lastPathComponent ?? "未命名") + " 副本.md"
+    }
     let recoveryDirectory: URL
     let recoveryFile: URL
     init(recoveryDirectory: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("local.rea.markdown/Recovery")) {
@@ -34,13 +47,17 @@ final class DocumentStore {
         let bytes = try Data(contentsOf: url)
         let text = try Self.decode(bytes)
         try clearRecovery()
-        current = url; baseline = bytes
+        current = url; baseline = bytes; duplicate = nil
         return text
     }
-    func new() throws { try clearRecovery(); current = nil; baseline = nil }
+    func new() throws { try clearRecovery(); current = nil; baseline = nil; duplicate = nil }
+    func startDuplicate(of source: DocumentStore, text: String) throws {
+        duplicate = source.duplicate ?? DuplicateOrigin(path:source.current?.path,hasBOM:source.baseline?.starts(with:[0xef,0xbb,0xbf]) == true)
+        try checkpoint(text)
+    }
     func checkpoint(_ text: String) throws {
         try FileManager.default.createDirectory(at: recoveryDirectory, withIntermediateDirectories: true)
-        let draft = RecoveryDraft(path: current?.path, baseline: baseline, text: text, ownerPID: getpid(), updated: Date())
+        let draft = RecoveryDraft(path: current?.path, baseline: baseline, text: text, ownerPID: getpid(), updated: Date(), duplicate:duplicate)
         try JSONEncoder().encode(draft).write(to: recoveryFile, options: .atomic)
     }
     func clearRecovery() throws {
@@ -61,10 +78,10 @@ final class DocumentStore {
     }
     func restore(_ draft: RecoveryDraft, from url: URL) throws {
         // Commit a new copy before touching the previous session's draft.
-        let copy = RecoveryDraft(path: draft.path, baseline: draft.baseline, text: draft.text, ownerPID: getpid(), updated: Date())
+        let copy = RecoveryDraft(path: draft.path, baseline: draft.baseline, text: draft.text, ownerPID: getpid(), updated: Date(), duplicate:draft.duplicate)
         try FileManager.default.createDirectory(at: recoveryDirectory, withIntermediateDirectories: true)
         try JSONEncoder().encode(copy).write(to: recoveryFile, options: .atomic)
-        current = draft.path.map { URL(fileURLWithPath: $0) }; baseline = draft.baseline
+        current = draft.path.map { URL(fileURLWithPath: $0) }; baseline = draft.baseline; duplicate = draft.duplicate
         try? FileManager.default.removeItem(at: url)
     }
     func externalState() -> String {
@@ -109,14 +126,31 @@ final class DocumentStore {
         bytes.append(Data(output.utf8))
         return bytes
     }
+    static func sameFile(_ url: URL, _ other: URL) -> Bool {
+        if url.standardizedFileURL == other.standardizedFileURL { return true }
+        let a = url.resolvingSymlinksInPath().standardizedFileURL
+        let b = other.resolvingSymlinksInPath().standardizedFileURL
+        if a == b { return true }
+        guard let first = try? a.resourceValues(forKeys:[.fileResourceIdentifierKey]).fileResourceIdentifier,
+              let second = try? b.resourceValues(forKeys:[.fileResourceIdentifierKey]).fileResourceIdentifier else {
+            return url.lastPathComponent == other.lastPathComponent &&
+                url.deletingLastPathComponent().resolvingSymlinksInPath() == other.deletingLastPathComponent().resolvingSymlinksInPath()
+        }
+        return first.isEqual(second)
+    }
     @discardableResult
     func save(_ text: String, to url: URL, exclusive: Bool = false) throws -> String? {
-        if url.standardizedFileURL == current?.standardizedFileURL {
+        if let current, Self.sameFile(url,current) {
             guard let baseline, (try? Data(contentsOf: url)) == baseline else {
                 throw NSError(domain: "DocumentStore", code: 2, userInfo: [NSLocalizedDescriptionKey: "文件已被其他程序修改或删除，请另存为以保留两个版本。"])
             }
         }
-        let bytes = try Self.saveBytes(text, baseline:baseline)
+        // An unsaved duplicate has no disk baseline and can only create a new file.
+        if duplicate != nil, let imageBase, Self.sameFile(url,imageBase) {
+            throw Self.fileError("副本不能写回原文档路径，请选择新文件名。")
+        }
+        let exclusive = exclusive || duplicate != nil
+        let bytes = try Self.saveBytes(text, baseline:duplicate?.hasBOM == true ? Data([0xef,0xbb,0xbf]) : baseline)
         if !exclusive && FileManager.default.fileExists(atPath:url.path) {
             let old = try Data(contentsOf:url)
             if old != bytes { try recordVersion(old,for:url) }
@@ -127,7 +161,7 @@ final class DocumentStore {
             try bytes.write(to:temporary,options:.withoutOverwriting)
             guard renameatx_np(AT_FDCWD,temporary.path,AT_FDCWD,url.path,UInt32(RENAME_EXCL)) == 0 else { throw Self.fileError("目标已存在或无法创建，未覆盖目标。") }
         } else { try bytes.write(to: url, options: .atomic) }
-        current = url; baseline = bytes
+        current = url; baseline = bytes; duplicate = nil
         // Once disk commit succeeds, cleanup failure must not roll back its image files.
         do { try clearRecovery(); return nil }
         catch { return "文档已保存，但旧恢复草稿清理失败：" + error.localizedDescription }

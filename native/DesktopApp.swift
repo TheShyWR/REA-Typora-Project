@@ -34,6 +34,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
     private var launched = false
     private var deciding = false
     private var terminating = false
+    private var closedFiles: [URL] = []
     private let sessionKey = "desktopWindows.v1"
     private var active: EditorWindow? {
         editors.first { $0.window == NSApp.mainWindow } ?? editors.last
@@ -87,20 +88,23 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
         editors.append(editor); editor.present()
     }
 
+    func duplicate(_ source: EditorWindow, text: String) throws {
+        guard !deciding else { throw ImageAssets.failure("请先完成当前文件操作。") }
+        let editor = EditorWindow(owner:self,session:WindowSession(),recover:false)
+        try editor.store.startDuplicate(of:source.store,text:text)
+        editor.dirty = true; editor.recoveredText = text
+        editors.append(editor); editor.present()
+    }
+
     func open(_ url: URL) {
         if let existing = occupant(url, except:nil) { existing.window.makeKeyAndOrderFront(nil); return }
         create(url:url)
     }
 
     func occupant(_ url: URL, except caller: EditorWindow?) -> EditorWindow? {
-        let canonical = url.resolvingSymlinksInPath().standardizedFileURL
-        let identity = try? canonical.resourceValues(forKeys:[.fileResourceIdentifierKey]).fileResourceIdentifier
-        return editors.first { editor in
+        editors.first { editor in
             guard editor !== caller, let other = editor.current ?? editor.pending else { return false }
-            let path = other.resolvingSymlinksInPath().standardizedFileURL
-            if path == canonical { return true }
-            guard let identity, let otherID = try? path.resourceValues(forKeys:[.fileResourceIdentifierKey]).fileResourceIdentifier else { return false }
-            return identity.isEqual(otherID)
+            return DocumentStore.sameFile(url,other)
         }
     }
 
@@ -111,7 +115,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
     func checkDirectory(_ folder: URL, except caller: EditorWindow) throws {
         let components = folder.resolvingSymlinksInPath().standardizedFileURL.pathComponents
         for editor in editors where editor !== caller {
-            if [editor.current,editor.pending,editor.workspace.root].compactMap({$0}).contains(where:{
+            if [editor.store.imageBase,editor.pending,editor.workspace.root].compactMap({$0}).contains(where:{
                 $0.resolvingSymlinksInPath().standardizedFileURL.pathComponents.starts(with:components)
             }) { throw ImageAssets.failure("其他窗口正在使用此目录，请先关闭相关文档或工作空间。") }
         }
@@ -166,6 +170,18 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
         guard !deciding else { return }
         switch item.representedObject as? String {
         case "recoverReplacement": recoverBatch(onLaunch:false)
+        case "showInFinder":
+            guard let url = active?.current, FileManager.default.fileExists(atPath:url.path) else {
+                active?.show(ImageAssets.failure("当前文档没有可显示的磁盘文件。")); return
+            }
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        case "reopenClosed":
+            guard let url = closedFiles.popLast() else { active?.show(ImageAssets.failure("本次运行没有可重新打开的文件。")); return }
+            guard FileManager.default.fileExists(atPath:url.path) else { active?.show(ImageAssets.failure("原文件已移动或删除：" + url.path)); return }
+            open(url)
+        case "close": NSApp.keyWindow?.performClose(nil)
+        case "closeAll": handleWindows(closing:true)
+        case "saveAll": handleWindows(closing:false)
         case "newWindow": create()
         case "openWindow":
             let panel = NSOpenPanel(); panel.allowedContentTypes = ["md","markdown","txt"].compactMap { UTType(filenameExtension:$0) }; panel.allowsMultipleSelection = true
@@ -173,8 +189,9 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
         default: active?.menuAction(item)
         }
     }
-    @objc func openRecentDocument(_ item: NSMenuItem) { active?.openRecentDocument(item) }
-    @objc func clearRecentDocuments() { active?.clearRecentDocuments() }
+    @objc func openRecentDocument(_ item: NSMenuItem) { if !deciding { active?.openRecentDocument(item) } }
+    @objc func clearRecentDocuments() { if !deciding { active?.clearRecentDocuments() } }
+    func clearClosed() { closedFiles.removeAll() }
 
     func rememberPosition(_ saved: WindowSession) {
         guard let path = saved.path, let position = saved.position, let digest = saved.digest else { return }
@@ -192,34 +209,102 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
 
     func closed(_ editor: EditorWindow) {
         rememberPosition(editor.snapshot())
-        if editors.count == 1 && !terminating { persist([editor]) }
+        if let url = editor.current, !terminating {
+            closedFiles.removeAll { $0 == url }
+            closedFiles.append(url)
+            if closedFiles.count > 10 { closedFiles.removeFirst() }
+        }
+        if editors.count == 1 && !terminating { persist([editor.snapshot()]) }
         editors.removeAll { $0 === editor }
     }
 
-    private func persist(_ list: [EditorWindow]) {
-        let sessions = list.map { $0.snapshot() }
+    private func persist(_ sessions: [WindowSession]) {
         if let data = try? JSONEncoder().encode(sessions) { UserDefaults.standard.set(data,forKey:sessionKey) }
     }
 
-    @MainActor private func confirmClosing(_ list: [EditorWindow]) async -> Bool {
-        do {
-            for editor in list { try await editor.freezeForClose() }
-            for editor in list where editor.dirty {
-                editor.window.makeKeyAndOrderFront(nil)
-                if !editor.mayDiscard() { return false }
+    @MainActor private func processWindows(_ list: [EditorWindow], closing: Bool) async -> Bool {
+        var completed = [String]()
+        var showSummary = !closing
+        var target = ""
+        func stopped(_ reason: String) {
+            var message = target + "\n" + reason
+            if !completed.isEmpty {
+                message += "\n\n已保存，未回滚：\n" + completed.joined(separator:"\n") + "\n如需恢复覆盖前的内容，请从对应文档的“文档历史”载入并核对。"
             }
-            for editor in list { try editor.store.clearRecovery() }
+            message += "\n\n窗口保持打开。未保存的修改仍可继续编辑，冲突时请另存为。"
+            batchReport(closing ? "已停止关闭" : "已停止保存",message)
+        }
+        do {
+            for editor in list {
+                target = editor.current?.path ?? editor.window.title
+                try await editor.freezeForFileOperation()
+            }
+            for editor in list where editor.dirty {
+                target = editor.current?.path ?? editor.store.displayName
+                if closing || editor.current == nil { editor.window.makeKeyAndOrderFront(nil) }
+                if closing {
+                    let alert = NSAlert(); alert.messageText = "关闭前保存修改？"; alert.informativeText = target
+                    alert.addButton(withTitle:"保存"); alert.addButton(withTitle:"取消"); alert.addButton(withTitle:"放弃修改")
+                    switch alert.runModal() {
+                    case .alertFirstButtonReturn: break
+                    case .alertThirdButtonReturn: continue
+                    default:
+                        if !completed.isEmpty { stopped("已取消。") }
+                        return false
+                    }
+                }
+                // Record a native commit even if the WebKit acknowledgement fails.
+                var status = "已写入，请核对窗口与磁盘内容。"
+                defer {
+                    if let url = editor.current, !editor.dirty { completed.append(url.path + "  " + status) }
+                }
+                let response = try await editor.web.callAsyncJavaScript("return await window.__nativeSaveFrozen()",arguments:[:],in:nil,contentWorld:.page)
+                guard let result = response as? [String:Any] else { throw ImageAssets.failure("无法确认保存结果，请核对磁盘文件。") }
+                if result["cancelled"] as? Bool == true {
+                    if !completed.isEmpty { stopped("已取消保存。") }
+                    return false
+                }
+                if let error = result["error"] as? String { throw ImageAssets.failure(error) }
+                guard editor.current != nil, !editor.dirty, let saved = result["status"] as? String else {
+                    throw ImageAssets.failure("请核对磁盘文件和最新修改。")
+                }
+                status = saved
+                if saved != "已保存" { showSummary = true }
+            }
+            if closing {
+                // Discard only after every window has agreed to close.
+                for editor in list where editor.dirty {
+                    target = editor.current?.path ?? editor.store.displayName
+                    try editor.store.clearRecovery()
+                }
+            }
+            if showSummary {
+                batchReport("已保存 \(completed.count) 份文档",completed.isEmpty ? "没有未保存的修改。" : completed.joined(separator:"\n"))
+            }
             return true
-        } catch { active?.show(error); return false }
+        } catch { stopped(error.localizedDescription); return false }
     }
 
     func closeWindow(_ editor: EditorWindow) {
+        handleWindows(closing:true,single:editor)
+    }
+
+    private func handleWindows(closing: Bool, single: EditorWindow? = nil) {
+        let list = single.map { [$0] } ?? editors
         guard !deciding else { return }
         deciding = true
         Task { @MainActor in
-            let confirmed = await confirmClosing([editor])
+            let confirmed = await processWindows(list,closing:closing)
             deciding = false
-            if confirmed { editor.window.close() } else { editor.resumeEditing() }
+            if confirmed && closing {
+                if single == nil {
+                    terminating = true
+                    // An empty list would trigger migration of legacy workspace defaults.
+                    persist([WindowSession()])
+                    UserDefaults.standard.removeObject(forKey:"lastDocumentPath")
+                }
+                list.forEach { $0.window.close() }
+            } else { list.forEach { $0.resumeEditing() } }
         }
     }
 
@@ -229,8 +314,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
         deciding = true
         let list = editors.filter { $0 !== active } + [active].compactMap { $0 }
         Task { @MainActor in
-            let confirmed = await confirmClosing(list)
-            if confirmed { persist(list); terminating = true }
+            let confirmed = await processWindows(list,closing:true)
+            if confirmed { persist(list.map { $0.snapshot() }); terminating = true }
             else { list.forEach { $0.resumeEditing() } }
             deciding = false; app.reply(toApplicationShouldTerminate:confirmed)
         }

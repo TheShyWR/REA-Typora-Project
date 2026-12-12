@@ -49,6 +49,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         attachmentFolder: () => invoke('attachmentFolder'), documentHistory: () => invoke('documentHistory'),
         replaceWorkspace: (query,replacement,matchCase,wholeWord,regex) => invoke('replaceWorkspace',query,replacement,matchCase,!!wholeWord,!!regex),
         new: () => invoke('new'), open: file => invoke('open', file || null), openRecent: path => invoke('openRecent',path),
+        duplicate: text => invoke('duplicate',text),
         save: (text, saveAs, images) => invoke('save',text,!!saveAs,images || {sources:[],issue:''}), folder: () => invoke('folder'),
         saveWorkspaceExpansion: (root, paths) => invoke('saveWorkspaceExpansion',root,paths),
         restoreWorkspace: () => invoke('restoreWorkspace'), closeWorkspace: () => invoke('closeWorkspace'),
@@ -138,7 +139,16 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
             ("整块增加缩进","formatCodeIndentAll",""),("整块减少缩进","formatCodeOutdentAll","")
         ])
         section("文件操作", [("恢复中断的批量替换…","recoverReplacement",""),("移动当前文档…","moveDocument",""),("当前文档移到废纸篓…","trashDocument",""),("移动工作空间子目录…","moveFolder",""),("重命名工作空间子目录…","renameFolder",""),("子目录移到废纸篓…","trashFolder",""),("附件目录设置…","attachmentFolder",""),("选中图片的显示宽度…","imageSize",""),("文档历史…","documentHistory","")])
-        section("文件", [("新建","new","n"),("新建窗口","newWindow","N"),("在新窗口打开…","openWindow","O"),("打开…","open","o"),("保存","save","s"),("另存为…","saveAs",""),("打开文件夹…","folder",""),("关闭工作空间","closeWorkspace",""),("在工作空间新建文档…","createDocument",""),("在工作空间新建文件夹…","createFolder",""),("刷新目录","refreshFolder",""),("定位当前文件","revealFile",""),("重命名当前文件…","rename",""),("插入图片…","image",""),("插入 YAML 元数据","frontMatter",""),("导出 HTML…","html",""),("导出 PNG…","png",""),("导出 Word…","docx",""),("导出 PDF…","pdf",""),("打印…","print","p")])
+        section("文件", [
+            ("新建","new","n"),("新建窗口","newWindow","N"),("在新窗口打开…","openWindow","O"),("打开…","open","o"),
+            ("在访达中显示","showInFinder",""),("关闭","close","w"),("全部关闭","closeAll","w"),
+            ("保存","save","s"),("另存为…","saveAs","S"),("复制","duplicate",""),("保存全部打开的文件…","saveAll","s"),
+            ("重新载入","reload",""),("文档历史…","documentHistory",""),("重命名当前文件…","rename",""),("移动当前文档…","moveDocument",""),
+            ("打开文件夹…","folder",""),("关闭工作空间","closeWorkspace",""),("在工作空间新建文档…","createDocument",""),
+            ("在工作空间新建文件夹…","createFolder",""),("刷新目录","refreshFolder",""),("定位当前文件","revealFile",""),
+            ("插入图片…","image",""),("插入 YAML 元数据","frontMatter",""),("导出 HTML…","html",""),("导出 PNG…","png",""),
+            ("导出 Word…","docx",""),("导出 PDF…","pdf",""),("打印…","print","p")
+        ])
         let recentItem = NSMenuItem(title:"最近打开",action:nil,keyEquivalent:""); recentItem.submenu = recentMenu
         menu.items.first(where:{ $0.submenu?.title == "文件" })?.submenu?.insertItem(recentItem,at:2)
         refreshRecentMenu()
@@ -147,7 +157,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
             editMenu.addItem(withTitle:title, action:Selector(selector), keyEquivalent:key)
         }
         section("视图",[("源码模式","source","/"),("跳转到行…","goToLine","l"),("查找","find","f"),("查找下一个","findNext","g"),("查找上一个","findPrevious","G"),("查找与替换","replace",""),("搜索工作空间…","workspaceSearch","F"),("专注模式","focus",""),("打字机模式","typewriter",""),("切换主题","theme",""),("聚焦正文","focusEditor","j"),("聚焦文档导航","focusNavigation","k")])
-        for item in menu.items.compactMap({$0.submenu}).flatMap({$0.items}) where ["focusEditor","focusNavigation"].contains(item.representedObject as? String ?? "") {
+        for item in menu.items.compactMap({$0.submenu}).flatMap({$0.items}) where ["focusEditor","focusNavigation","saveAll","closeAll"].contains(item.representedObject as? String ?? "") {
             item.keyEquivalentModifierMask = [.command,.option]
         }
         for (title, action, key) in [("复制为 Markdown","copyMarkdown",""),("粘贴为纯文本","pastePlain","V")] {
@@ -172,13 +182,16 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         }
         let windows = NSMenu(title:"窗口")
         let top = NSMenuItem(); top.submenu = windows; menu.addItem(top)
-        windows.addItem(withTitle:"关闭窗口",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
+        windows.addItem(withTitle:"关闭窗口",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"")
         windows.addItem(withTitle:"最小化",action:#selector(NSWindow.performMiniaturize(_:)),keyEquivalent:"m")
         windows.addItem(withTitle:"全部移到前面",action:#selector(NSApplication.arrangeInFront(_:)),keyEquivalent:"")
         NSApp.mainMenu = menu; NSApp.windowsMenu = windows
     }
     func refreshRecentMenu() {
         recentMenu.removeAllItems()
+        let reopen = NSMenuItem(title:"重新打开关闭的文件",action:#selector(menuAction(_:)),keyEquivalent:"T")
+        reopen.target = owner; reopen.representedObject = "reopenClosed"
+        recentMenu.addItem(reopen); recentMenu.addItem(.separator())
         for url in recent.urls {
             let item = NSMenuItem(title:url.lastPathComponent + " — " + url.deletingLastPathComponent().lastPathComponent,action:#selector(openRecentDocument(_:)),keyEquivalent:"")
             item.target = owner; item.representedObject = url.path; item.toolTip = url.path; recentMenu.addItem(item)
@@ -201,7 +214,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         web.evaluateJavaScript("window.__nativeAction?.('openRecent',\(json(path)))")
     }
     @objc func clearRecentDocuments() {
-        do { try recent.clear(); recentWarning = nil; refreshRecentMenu() }
+        do { try recent.clear(); owner.clearClosed(); recentWarning = nil; refreshRecentMenu() }
         catch { show(error) }
     }
     @objc func menuAction(_ sender: NSMenuItem) {
@@ -235,7 +248,8 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         web.evaluateJavaScript("window.__nativeFilesChanged?.(\(json(["root":workspace.root?.path ?? "", "path":current?.path ?? ""])))")
     }
     func payload(_ text: String) -> [String: String] {
-        var result = ["name":current?.lastPathComponent ?? "未命名.md", "text":text, "savedText":store.savedText, "imageToken":images.token]
+        var result = ["name":store.displayName, "text":text, "savedText":store.savedText, "imageToken":images.token]
+        if store.duplicate != nil { result["duplicate"] = "true" }
         if let current { result["path"] = current.path }
         if let recentWarning { result["recentWarning"] = recentWarning }
         return result
@@ -261,8 +275,8 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 alert.runModal()
             }
             for (url, draft) in drafts {
-                let alert = NSAlert(); alert.messageText = "发现未保存的恢复草稿"
-                alert.informativeText = (draft.path ?? "未命名文档") + "\n恢复后不会改写原文件。保留将留待下次启动处理。"
+                let alert = NSAlert(); alert.messageText = draft.duplicate == nil ? "发现未保存的恢复草稿" : "发现未保存的文档副本"
+                alert.informativeText = (draft.path ?? draft.duplicate?.path.map { $0 + " 的副本" } ?? "未命名文档") + "\n恢复后不会改写原文件。保留将留待下次启动处理。"
                 alert.addButton(withTitle:"恢复"); alert.addButton(withTitle:"保留，下次处理"); alert.addButton(withTitle:"丢弃草稿")
                 let choice = alert.runModal()
                 if choice == .alertFirstButtonReturn {
@@ -271,20 +285,23 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                         continue
                     }
                     try store.restore(draft, from:url)
-                    images.setDocument(current); updateWatches()
-                    dirty = true; window.isDocumentEdited = true; window.title = current?.lastPathComponent ?? "恢复的未命名.md"
+                    images.setDocument(store.imageBase); updateWatches()
+                    dirty = true; window.isDocumentEdited = true; window.title = store.displayName
                     web.evaluateJavaScript("window.__nativeDocument(\(json(payload(draft.text))))")
                 } else if choice == .alertThirdButtonReturn { try FileManager.default.removeItem(at:url) }
             }
         } catch { show(error) }
     }
-    @MainActor func freezeForClose() async throws {
-        guard ready && !starting else { return }
+    @MainActor func freezeForFileOperation() async throws {
+        guard ready && !starting else { throw ImageAssets.failure("请等待文档加载完成。") }
         let result = try await web.evaluateJavaScript("window.__nativeCloseState()")
         guard let snapshot = result as? [String:Any], let edited = snapshot["dirty"] as? Bool,
-              snapshot["path"] as? String == (current?.path ?? "") else { throw ImageAssets.failure("请先完成当前输入或文件操作，再关闭窗口。") }
+              snapshot["path"] as? String == (current?.path ?? "") else { throw ImageAssets.failure("请先完成当前输入或文件操作。") }
         if let value = EditorPosition.decode(snapshot["position"]) { position = value }
-        if edited, let text = snapshot["text"] as? String { try store.checkpoint(text) }
+        if edited {
+            guard let text = snapshot["text"] as? String else { throw ImageAssets.failure("无法获取未保存的内容。") }
+            try store.checkpoint(text)
+        }
         dirty = edited; window.isDocumentEdited = edited
     }
     func resumeEditing() { web?.evaluateJavaScript("window.__nativeResumeEditing?.()") }
@@ -505,8 +522,8 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 ready = true
                 defer { if shouldRecover { owner.finishStartup() } }
                 if let text = recoveredText {
-                    images.setDocument(current); updateWatches()
-                    dirty = true; window.isDocumentEdited = true; window.title = current?.lastPathComponent ?? "恢复的未命名.md"
+                    images.setDocument(store.imageBase); updateWatches()
+                    dirty = true; window.isDocumentEdited = true; window.title = store.displayName
                     web.evaluateJavaScript("window.__nativeDocument(\(json(payload(text))))")
                     recoveredText = nil
                 }
@@ -572,24 +589,31 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                     if method == "openSearch" { result["searchFingerprint"] = WorkspaceSearch.fingerprint(result["text"] ?? "") }
                     reply(id,result)
                 } else { reply(id) }
+            case "duplicate":
+                guard let text = args.first as? String else { throw ImageAssets.failure("缺少文档内容。") }
+                try owner.duplicate(self,text:text)
+                reply(id)
             case "save":
                 guard let text = args.first as? String, args.count == 3, let saveAs = args[1] as? Bool, let plan = args[2] as? [String:Any], let sources = plan["sources"] as? [String], let issue = plan["issue"] as? String else { reply(id,error:"无效保存请求"); return }
+                let origin = store.imageBase
                 var url = current, copyImages = false
                 if url == nil || saveAs {
-                    let panel = NSSavePanel(); panel.allowedFileTypes = ["md"]; panel.nameFieldStringValue = current?.lastPathComponent ?? "未命名.md"
+                    let panel = NSSavePanel(); panel.allowedFileTypes = ["md"]; panel.nameFieldStringValue = store.displayName
+                    if let origin { panel.directoryURL = origin.deletingLastPathComponent() }
+                    if store.duplicate != nil { panel.message = "请为副本选择新文件名，不覆盖已有文档。" }
                     let copy = NSButton(checkboxWithTitle:"同时复制本地相对图片（保留路径，不覆盖不同内容）",target:nil,action:nil)
                     copy.state = .on; copy.frame = NSRect(x:0,y:0,width:430,height:28)
-                    if current != nil { panel.accessoryView = copy }
+                    if origin != nil { panel.accessoryView = copy }
                     guard panel.runModal() == .OK else { reply(id); return }
-                    url = panel.url; copyImages = current != nil && copy.state == .on
+                    url = panel.url; copyImages = origin != nil && copy.state == .on
                 }
                 guard let url else { reply(id); return }
                 try owner.checkTarget(url,except:self)
-                let changedDirectory = current.map { $0.deletingLastPathComponent().resolvingSymlinksInPath() != url.deletingLastPathComponent().resolvingSymlinksInPath() } ?? false
+                let changedDirectory = origin.map { $0.deletingLastPathComponent().resolvingSymlinksInPath() != url.deletingLastPathComponent().resolvingSymlinksInPath() } ?? false
                 let status: String
-                if copyImages && changedDirectory, let current {
+                if copyImages && changedDirectory, let origin {
                     guard issue.isEmpty else { throw ImageAssets.failure(issue) }
-                    status = try ImageTransfer(from:current,to:url,sources:sources).save(text,store:store)
+                    status = try ImageTransfer(from:origin,to:url,sources:sources).save(text,store:store)
                 } else {
                     status = try store.save(text,to:url) ?? (changedDirectory && (!sources.isEmpty || !issue.isEmpty) ? "已另存文档，未复制图片，请核对相对链接" : "已保存")
                 }
@@ -598,6 +622,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 updateWatches(force:true); dirty = false; window.isDocumentEdited = false; window.title = url.lastPathComponent
                 var result = payload(text); result["saveStatus"] = status; reply(id,result)
             case "importImages":
+                guard current != nil else { throw ImageAssets.failure("请先保存文档，再插入图片。") }
                 guard args.count == 2, let inputs = args[0] as? [[String:String]], let token = args[1] as? String else { throw ImageAssets.failure("无效图片请求") }
                 reply(id,try images.importImages(inputs,token:token))
             case "pickImage":

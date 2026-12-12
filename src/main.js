@@ -265,7 +265,7 @@ async function load(doc) {
   if (!doc) return;
   documentRevision++; currentPath = doc.path; $('external-change').hidden = true;
   fileTree.setActive(doc.path);
-  loading = true; imageToken = doc.path ? doc.imageToken : undefined; raw = doc.text; saved = doc.savedText ?? doc.text; name = doc.name;
+  loading = true; imageToken = doc.path || doc.duplicate ? doc.imageToken : undefined; raw = doc.text; saved = doc.duplicate ? null : doc.savedText ?? doc.text; name = doc.name;
   sourceLineEnding = raw.match(/\r\n|[\r\n]/)?.[0] || '\n';
   const protectedSource = checkProtection();
   // Every newly opened document starts with a separate undo history.
@@ -291,7 +291,7 @@ async function load(doc) {
       view.focus(); document.querySelector('main').scrollTop = position.scroll;
     }
   }
-  $('status').textContent = (raw !== saved ? '已恢复未保存内容，请检查后保存' : (protectedSource ? '已载入 · 源码保护' : '已载入')) + (doc.recentWarning ? '；' + doc.recentWarning : '');
+  $('status').textContent = (doc.duplicate ? '未保存的副本，请选择新文件名保存' : raw !== saved ? '已恢复未保存内容，请检查后保存' : (protectedSource ? '已载入 · 源码保护' : '已载入')) + (doc.recentWarning ? '；' + doc.recentWarning : '');
 }
 function selectionMap() {
   return crepe.editor.action(ctx => createSelectionMap(raw, ctx.get(remarkCtx).parse(raw), ctx.get(editorViewCtx).state.doc));
@@ -382,7 +382,7 @@ function sourceText() {
   let endings = raw.match(/\r\n|[\r\n]/g) || [];
   const count = value.match(/\n/g)?.length || 0;
   if (count !== endings.length) {
-    if (value === saved.replace(/\r\n?/g, '\n')) return saved;
+    if (value === saved?.replace(/\r\n?/g, '\n')) return saved;
     // Keep separators in the unchanged suffix when a manual edit adds or
     // removes lines before it. Compare textarea coordinates, not byte offsets.
     const before = raw.replace(/\r\n?/g, '\n');
@@ -452,7 +452,7 @@ async function action(kind, file) {
   if ($('preferences').open && !['preferences', 'closePreferences', 'resetPreferences'].includes(kind)) return;
   if (importing) { $('status').textContent = '图片正在导入，请稍后再操作'; return; }
   if (busy) return;
-  if (composing && (kind.startsWith('extension') || kind.startsWith('format') || ['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','attachmentFolder','documentHistory','replaceWorkspace','imageSize','copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'html', 'png', 'docx', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
+  if (composing && (kind.startsWith('extension') || kind.startsWith('format') || ['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','attachmentFolder','documentHistory','replaceWorkspace','imageSize','copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'duplicate', 'html', 'png', 'docx', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
     $('status').textContent = '请先完成当前输入法候选字，再执行操作'; return;
   }
   busy = true;
@@ -664,18 +664,9 @@ async function action(kind, file) {
         refresh(); await fileTree.refresh(true); $('status').textContent = '文件已重命名，现有图片链接保持不变' + (result.recentWarning ? '；' + result.recentWarning : '');
       }
     }
-    else if (kind === 'save' || kind === 'saveAs') {
-      const snapshot = raw;
-      const plan = kind === 'saveAs' ? imageTransferPlan(snapshot, text => crepe.editor.action(ctx => ctx.get(remarkCtx).parse(text))) : { sources: [], issue: '' };
-      const result = await api.save(snapshot, kind === 'saveAs', plan);
-      if (result) {
-        documentRevision++; currentPath = result.path; $('external-change').hidden = true;
-        name = result.name; saved = snapshot; imageToken = result.imageToken; fileTree.setActive(result.path);
-        document.querySelectorAll('#editor img[data-rea-src]').forEach(img => { img.src = imageURL(img.dataset.reaSrc, imageToken); });
-        // Native save already cleared the draft; only resync if newer edits arrived.
-        refresh(raw !== saved); $('status').textContent = (result.saveStatus || '已保存') + (result.recentWarning ? '；' + result.recentWarning : '');
-      }
-    } else if (kind === 'image') {
+    else if (kind === 'duplicate') await api.duplicate(raw);
+    else if (kind === 'save' || kind === 'saveAs') await saveDocument(kind === 'saveAs');
+    else if (kind === 'image') {
       const image = await api.pickImage();
       if (!image) return;
       if (sourceMode) {
@@ -724,6 +715,18 @@ async function action(kind, file) {
     }
   } catch (error) { $('status').textContent = error.message; }
   finally { busy = false; if (pendingFilesChange) void checkFiles(); }
+}
+async function saveDocument(saveAs) {
+  const snapshot = raw;
+  const plan = saveAs || (!currentPath && imageToken) ? imageTransferPlan(snapshot, text => crepe.editor.action(ctx => ctx.get(remarkCtx).parse(text))) : { sources: [], issue: '' };
+  const result = await api.save(snapshot, saveAs, plan);
+  if (!result) return false;
+  documentRevision++; currentPath = result.path; $('external-change').hidden = true;
+  name = result.name; saved = snapshot; imageToken = result.imageToken; fileTree.setActive(result.path);
+  document.querySelectorAll('#editor img[data-rea-src]').forEach(img => { img.src = imageURL(img.dataset.reaSrc, imageToken); });
+  // Native save already cleared the draft; only resync if newer edits arrived.
+  refresh(raw !== saved); $('status').textContent = (result.saveStatus || '已保存') + (result.recentWarning ? '；' + result.recentWarning : '');
+  return true;
 }
 function showWorkspace(folder) {
   workspacePath = folder.path; fileTree.set(folder); workspaceSearch.setRoot(folder.path);
@@ -864,21 +867,29 @@ $('findbar').onkeydown = event => {
   else if (event.key === 'Enter' && event.target === $('query')) { event.preventDefault(); action(event.shiftKey ? 'findPrevious' : 'findNext'); }
   else if (event.key === 'Enter' && event.target === $('replacement')) { event.preventDefault(); action('replaceOne'); }
 };
-let resumeFocus;
+let resumeFocus, frozenText;
 window.__nativeCloseState = () => {
-  if (busy || loading || composing || importing || $('inline-dialog').open || $('reference-dialog').open || $('new-table').open || $('edit-code-block').open) return null;
+  if (busy || loading || composing || importing || document.body.inert || $('preferences').open || $('inline-dialog').open || $('reference-dialog').open || $('new-table').open || $('edit-code-block').open) return null;
   const position = capturePosition(sourceMode,$('source'),editorView(),document.querySelector('main'));
   const dirty = raw !== saved;
   const result = {path:currentPath || '',dirty,position};
   if (dirty) result.text = raw;
-  resumeFocus = document.activeElement;
+  frozenText = raw; resumeFocus = document.activeElement;
   document.body.inert = true;
   return result;
 };
+window.__nativeSaveFrozen = async () => {
+  if (!document.body.inert || raw !== frozenText || composing || busy || importing || loading) return {error:'文档状态已改变，请重新保存。'};
+  try {
+    if (!await saveDocument(false)) return {cancelled:true};
+    return {status:$('status').textContent};
+  } catch (error) { return {error:error.message}; }
+};
 window.__nativeResumeEditing = () => {
-  if (!document.body.inert) return;
-  document.body.inert = false;
-  resumeFocus?.focus({preventScroll:true});
+  if (frozenText === undefined) return;
+  frozenText = undefined; document.body.inert = false;
+  if (raw !== saved) refresh();
+  resumeFocus?.focus({preventScroll:true}); resumeFocus = undefined;
 };
 function recordPosition() {
   if (document.body.inert || !api?.viewPosition || positionFrame || !currentPath || loading) return;
