@@ -58,7 +58,8 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         createDocument: () => invoke('createDocument'), createFolder: () => invoke('createFolder'),
         searchWorkspace: (query, matchCase, wholeWord, regex) => invoke('searchWorkspace',query,matchCase,!!wholeWord,!!regex), openSearch: path => invoke('openSearch',path),
         fontFamilies: () => invoke('fontFamilies'), exportImage: (src, token) => invoke('exportImage',src,token),
-        png: bounds => invoke('png',bounds), exportFile: (format, html) => invoke('exportFile',format,html), preferences: () => invoke('preferences'), savePreferences: value => invoke('savePreferences',value),
+        png: bounds => invoke('png',bounds), exportFile: (format, html) => invoke('exportFile',format,html), preferences: () => invoke('preferences'), savePreferences: patch => invoke('savePreferences',patch),
+        importTheme: () => invoke('importTheme'), exportTheme: css => invoke('exportTheme',css),
         goToLine: count => invoke('goToLine',count), fileState: () => invoke('fileState'), reload: path => invoke('reload', path), rename: () => invoke('rename'),
         onFilesChanged: callback => window.__nativeFilesChanged = callback,
         viewPosition: (path, token, position) => invoke('viewPosition',path,token,position),
@@ -159,7 +160,13 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         for (title, selector, key) in [("撤销","undo:","z"),("重做","redo:","Z"),("剪切","cut:","x"),("复制","copy:","c"),("粘贴","paste:","v"),("全选","selectAll:","a")] {
             editMenu.addItem(withTitle:title, action:Selector(selector), keyEquivalent:key)
         }
-        section("视图",[("源码模式","source","/"),("跳转到行…","goToLine","l"),("查找","find","f"),("查找下一个","findNext","g"),("查找上一个","findPrevious","G"),("查找与替换","replace",""),("搜索工作空间…","workspaceSearch","F"),("专注模式","focus",""),("打字机模式","typewriter",""),("切换主题","theme",""),("聚焦正文","focusEditor","j"),("聚焦文档导航","focusNavigation","k")])
+        section("视图",[("源码模式","source","/"),("跳转到行…","goToLine","l"),("查找","find","f"),("查找下一个","findNext","g"),("查找上一个","findPrevious","G"),("查找与替换","replace",""),("搜索工作空间…","workspaceSearch","F"),("专注模式","focus",""),("打字机模式","typewriter",""),("切换主题","theme",""),("放大","zoomIn","+"),("缩小","zoomOut","-"),("实际大小","zoomReset",""),("聚焦正文","focusEditor","j"),("聚焦文档导航","focusNavigation","k")])
+        section("主题", [
+            ("素纸","palette-sage",""),("麦田","palette-wheat",""),("海盐","palette-mist",""),
+            ("松夜","palette-pine",""),("夜航","palette-ocean",""),("墨灰","palette-graphite",""),
+            ("跟随系统","themeSystem",""),("导入主题…","importTheme",""),("导出当前主题…","exportTheme",""),
+            ("写作设置…","preferences","")
+        ])
         for item in menu.items.compactMap({$0.submenu}).flatMap({$0.items}) where ["focusEditor","focusNavigation","saveAll","closeAll"].contains(item.representedObject as? String ?? "") {
             item.keyEquivalentModifierMask = [.command,.option]
         }
@@ -576,10 +583,26 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 guard NSPasteboard.general.setString(text,forType:.string) else { reply(id,error:"无法写入剪贴板。"); return }
                 reply(id,true)
             case "plainText": reply(id,NSPasteboard.general.string(forType:.string) as Any? ?? NSNull())
+            case "importTheme":
+                let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension:"css") ?? .plainText]
+                panel.message = "读取 UTF-8 主题配色（最多 4 KiB）。预览后再决定是否应用。"
+                guard panel.runModal() == .OK, let url = panel.url else { reply(id); return }
+                reply(id,try WritingPreferences.readTheme(url))
+            case "exportTheme":
+                guard let css = args.first as? String, !css.isEmpty, css.utf8.count <= 4096 else {
+                    throw ImageAssets.failure("主题内容无效。")
+                }
+                let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension:"css") ?? .plainText]; panel.nameFieldStringValue = "REA Theme.css"
+                panel.message = "导出当前纸张、正文与链接配色。请选择新文件名，不覆盖已有主题。"
+                guard panel.runModal() == .OK, let url = panel.url else { reply(id,false); return }
+                guard url.pathExtension.lowercased() == "css" else { throw ImageAssets.failure("请使用 .css 扩展名。") }
+                try checkExportTarget(url)
+                try DocumentStore.write(Data(css.utf8),to:url,exclusive:true)
+                reply(id,true)
             case "preferences": reply(id,preferences.load())
             case "savePreferences":
                 guard let value = args.first as? [String:Any] else { reply(id,error:"缺少写作设置"); return }
-                let saved = try preferences.save(value)
+                let saved = try preferences.update(value)
                 for editor in owner.editors where editor !== self && editor.ready {
                     editor.web?.evaluateJavaScript("window.__nativeRefreshSettings?.()")
                 }

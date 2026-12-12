@@ -1,5 +1,6 @@
 import { createExport, pdfPages } from './export-document.js';
-import { themeColors } from './theme.js';
+import { palettes, paletteNames, paletteCSS } from './theme.js';
+import { showPalettes, setupThemeEditor } from './theme-editor.js';
 import { sizedImageRemark, sizedImageSpec } from './image-size.js';
 import { extensionPlugin, tocTextHandler, insertExtension } from './extensions.js';
 import { extensionPreviews, waitForDiagrams } from './diagram-preview.js';
@@ -148,54 +149,57 @@ originalRichState = {doc:editorView().state.doc,text:raw};
 editorRaw = raw;
 loading = false;
 const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+const zoomSteps = [50,67,80,90,100,110,125,150,175,200];
+for (const zoom of zoomSteps) $('pref-zoom').add(new Option(zoom + '%', zoom));
 for (const family of await (api?.fontFamilies?.() || [])) {
   $('pref-fontFamily').add(new Option(family, family));
+  $('pref-sourceFont').add(new Option(family, family));
 }
 const settings = createWritingSettings({
   read: () => api ? api.preferences() : Promise.resolve({ ...defaultWritingSettings }),
-  write: value => api ? api.savePreferences(value) : Promise.resolve(value),
+  write: (value, patch) => api ? api.savePreferences(patch) : Promise.resolve(value),
   apply: applyWritingSettings, report: text => { $('settings-status').textContent = text; $('status').textContent = text; }
 });
 const updateSourceCaret = sourceTypewriter($('source'), document.querySelector('main'),
   () => sourceMode && !loading && !composing && document.body.classList.contains('typewriter'));
+const openThemeEditor = setupThemeEditor(settings, api);
+function currentMode(value) {
+  return value.theme === 'system' ? (systemTheme.matches ? 'dark' : 'light') : value.theme;
+}
 function applyWritingSettings(value) {
-  document.body.classList.toggle('dark', value.theme === 'dark' || (value.theme === 'system' && systemTheme.matches));
+  const mode = currentMode(value);
+  document.body.classList.toggle('dark', mode === 'dark');
   document.body.classList.toggle('typewriter', value.typewriter);
+  document.body.classList.toggle('focus', value.focus);
   const fonts = { system: "-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif", serif: "'Songti SC', Georgia, serif", mono: 'ui-monospace, Menlo, monospace' };
   const style = document.documentElement.style;
-  style.setProperty('--writing-font', fonts[value.fontFamily] || CSS.escape(value.fontFamily) + ', -apple-system, sans-serif');
-  let colors = {};
-  try { colors = themeColors(value.themeCSS); }
-  catch (error) { $('settings-status').textContent = error.message; }
-  for (const key of ['paper','ink','accent']) style.setProperty('--rea-' + key, colors[key] || '');
-  style.setProperty('--writing-size', `${value.fontSize}px`);
+  style.setProperty('--writing-font', Object.hasOwn(fonts, value.fontFamily) ? fonts[value.fontFamily] : CSS.escape(value.fontFamily) + ', -apple-system, sans-serif');
+  style.setProperty('--source-font', (value.sourceFont === 'mono' ? '' : CSS.escape(value.sourceFont) + ', ') + fonts.mono);
+  const colors = showPalettes(value, mode);
+  for (const key of ['paper','ink','accent']) style.setProperty('--rea-' + key, colors[key]);
+  style.setProperty('--writing-size', value.fontSize * value.zoom / 100 + 'px');
+  style.setProperty('--export-size', value.fontSize + 'px');
   style.setProperty('--writing-line-height', value.lineHeight);
-  style.setProperty('--writing-width', `${value.contentWidth}px`);
-  for (const key of Object.keys(defaultWritingSettings)) {
-    const field = $('pref-' + key);
+  style.setProperty('--writing-width', value.contentWidth + 'px');
+  for (const field of $('preferences').querySelectorAll('select,input')) {
+    const key = field.id.slice(5);
     if (typeof defaultWritingSettings[key] === 'boolean') field.checked = value[key]; else field.value = value[key];
   }
   $('typewriter-toggle').setAttribute('aria-pressed', String(value.typewriter));
+  document.querySelector('[data-action="focus"]').setAttribute('aria-pressed', String(value.focus && !sourceMode));
   updateSourceCaret();
   const view = editorView(); view.dispatch(view.state.tr.setMeta('addToHistory', false));
 }
 systemTheme.addEventListener('change', () => applyWritingSettings(settings.value));
 await settings.load();
 window.__nativeRefreshSettings = () => settings.load();
-for (const field of $('preferences').querySelectorAll('select,input,textarea')) field.onchange = async () => {
-  const value = {};
-  for (const [key, initial] of Object.entries(defaultWritingSettings)) {
-    const input = $('pref-' + key);
-    value[key] = typeof initial === 'boolean' ? input.checked : typeof initial === 'number' ? Number(input.value) : input.value;
-  }
-  try { themeColors(value.themeCSS); } catch (error) { $('settings-status').textContent = error.message; return; }
-  const controls = $('preferences').querySelectorAll('select,input,textarea,button');
-  controls.forEach(control => { control.disabled = true; });
-  if (await settings.change(value)) $('settings-status').textContent = '设置已保存';
+for (const field of $('preferences').querySelectorAll('select,input')) field.onchange = async () => {
+  const key = field.id.slice(5), initial = defaultWritingSettings[key];
+  const value = typeof initial === 'boolean' ? field.checked : typeof initial === 'number' ? Number(field.value) : field.value;
+  if (await settings.change({ [key]: value })) $('settings-status').textContent = '设置已保存';
   else applyWritingSettings(settings.value);
-  controls.forEach(control => { control.disabled = false; });
 };
-$('preferences').addEventListener('close', () => focusEditor());
+$('preferences').addEventListener('close', () => { focusEditor(); });
 function refresh(syncDraft = true, deferOutline = false) {
   renderSearch();
   const dirty = raw !== saved;
@@ -266,6 +270,7 @@ function checkProtection() {
 function showMode() {
   $('source').hidden = !sourceMode; $('editor').hidden = sourceMode;
   $('mode').setAttribute('aria-pressed',String(sourceMode));
+  document.querySelector('[data-action="focus"]').setAttribute('aria-pressed', String(settings.value.focus && !sourceMode));
   $('mode').textContent = sourceMode ? '排版' : '源码';
   document.body.classList.toggle('typewriter', settings.value.typewriter);
   $('typewriter-toggle').setAttribute('aria-pressed', String(settings.value.typewriter));
@@ -466,11 +471,11 @@ function blockDialog(kind) {
   dialog.showModal();
 }
 async function action(kind, file) {
-  if ($('new-table')?.open || $('edit-code-block')?.open || $('reference-dialog')?.open || $('inline-dialog')?.open) return;
+  if ($('theme-editor')?.hidden === false || $('new-table')?.open || $('edit-code-block')?.open || $('reference-dialog')?.open || $('inline-dialog')?.open) return;
   if ($('preferences').open && !['preferences', 'closePreferences', 'resetPreferences'].includes(kind)) return;
   if (importing) { $('status').textContent = '图片正在导入，请稍后再操作'; return; }
   if (busy) return;
-  if (composing && (kind.startsWith('extension') || kind.startsWith('format') || ['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','attachmentFolder','documentHistory','replaceWorkspace','imageSize','copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'duplicate', 'importDocument', 'html', 'htmlPlain', 'odt', 'rtf', 'epub', 'png', 'docx', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
+  if (composing && (kind.startsWith('palette-') || kind.startsWith('zoom') || ['theme','themeSystem','focus','importTheme','exportTheme'].includes(kind) || kind.startsWith('extension') || kind.startsWith('format') || ['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','attachmentFolder','documentHistory','replaceWorkspace','imageSize','copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'duplicate', 'importDocument', 'html', 'htmlPlain', 'odt', 'rtf', 'epub', 'png', 'docx', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
     $('status').textContent = '请先完成当前输入法候选字，再执行操作'; return;
   }
   busy = true;
@@ -515,23 +520,42 @@ async function action(kind, file) {
       }
       view.focus(); $('status').textContent = '可编辑 YAML 元数据；⌘Enter 返回正文。元数据配置不会自动执行。';
     }
-    else if (kind === 'preferences') { $('settings-status').textContent = ''; $('preferences').showModal(); }
+    else if (kind === 'preferences') {
+      $('settings-status').textContent = '';
+      showPalettes(settings.value, currentMode(settings.value));
+      $('preferences').showModal();
+    }
     else if (kind === 'closePreferences') $('preferences').close();
     else if (kind === 'resetPreferences') {
       if (await settings.change(defaultWritingSettings)) $('settings-status').textContent = '已恢复默认写作设置';
     }
-    else if (kind === 'theme') await settings.change({ theme: document.body.classList.contains('dark') ? 'light' : 'dark' });
-    else if (kind === 'typewriter') {
-      if (await settings.change({ typewriter: !settings.value.typewriter })) {
-        focusEditor(); $('status').textContent = settings.value.typewriter ? '打字机模式已开启' : '打字机模式已关闭';
-      }
+    else if (kind.startsWith('palette-')) {
+      const key = kind.slice(8), theme = paletteNames.light.includes(key) ? 'light' : 'dark';
+      if (await settings.change({ theme, [theme + 'Palette']: key })) $('status').textContent = '已切换到' + palettes[key].name;
     }
-    else if (kind === 'focus') {
-      if (sourceMode) { $('status').textContent = '段落专注用于排版模式，请先切换到排版'; return; }
-      document.body.classList.toggle('focus');
-      document.querySelector('[data-action="focus"]').setAttribute('aria-pressed',String(document.body.classList.contains('focus')));
-      crepe.editor.action(ctx => { const view = ctx.get(editorViewCtx); view.dispatch(view.state.tr); view.focus(); });
-      $('status').textContent = document.body.classList.contains('focus') ? '段落专注已开启' : '段落专注已关闭';
+    else if (kind === 'themeSystem' || kind === 'theme') {
+      const theme = kind === 'themeSystem' ? 'system' : currentMode(settings.value) === 'dark' ? 'light' : 'dark';
+      if (await settings.change({ theme })) $('status').textContent = theme === 'system' ? '外观跟随系统' : '已切换明暗主题';
+    }
+    else if (kind === 'importTheme') {
+      const mode = currentMode(settings.value), css = await api.importTheme();
+      if (css != null) openThemeEditor(mode, css);
+    }
+    else if (kind === 'exportTheme') {
+      const css = paletteCSS(showPalettes(settings.value, currentMode(settings.value)));
+      $('status').textContent = await api.exportTheme(css) ? '已导出当前配色' : '已取消导出';
+    }
+    else if (kind.startsWith('zoom')) {
+      const index = zoomSteps.indexOf(settings.value.zoom) + (kind === 'zoomIn' ? 1 : -1);
+      const zoom = kind === 'zoomReset' ? 100 : zoomSteps[Math.max(0, Math.min(zoomSteps.length - 1, index))];
+      if (await settings.change({ zoom })) $('status').textContent = '写作缩放 ' + zoom + '%';
+    }
+    else if (kind === 'typewriter' || kind === 'focus') {
+      if (kind === 'focus' && sourceMode) { $('status').textContent = '段落专注用于排版模式，请先切换到排版'; return; }
+      if (await settings.change({ [kind]: !settings.value[kind] })) {
+        focusEditor();
+        $('status').textContent = (kind === 'focus' ? '段落专注' : '打字机模式') + (settings.value[kind] ? '已开启' : '已关闭');
+      }
     }
     else if (kind === 'workspaceSearch') workspaceSearch.show();
     else if (kind === 'closeWorkspaceSearch') { workspaceSearch.close(); focusEditor(); }

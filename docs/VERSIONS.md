@@ -1,6 +1,6 @@
 # 版本、源码与下载
 
-以本机 macOS Typora 1.9.4 / 7260 为功能基准。最新版本为 0.38.0，采用 REA Markdown 青蓝折带 R 图标。下表链接对应 GitHub Release；每个安装包均有同名 SHA-256 校验文件。
+以本机 macOS Typora 1.9.4 / 7260 为功能基准。最新版本为 0.39.0，采用 REA Markdown 青蓝折带 R 图标。下表链接对应 GitHub Release；每个安装包均有同名 SHA-256 校验文件。
 
 0.5.0、0.11.0、0.13.0、0.14.0 沿用此前已发布的原始附件。补发的历史安装包在原始已验收包上替换图标与对应资源说明并重新 ad-hoc 签名，保留应用版本和功能。已核对原包校验值、重新解压与签名、其余资源及去签名后的可执行文件字节。公开包的新旧哈希列于下表。
 
@@ -46,6 +46,7 @@
 | 0.36.0 | 文件与保存命令 | 本次审查与验收的源码 | [ZIP](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.36.0/REA-Markdown-0.36.0-macos-arm64.zip) · [SHA-256](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.36.0/REA-Markdown-0.36.0-macos-arm64.zip.sha256) |
 | 0.37.0 | 常用导入导出 | 本次审查与验收的源码 | [ZIP](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.37.0/REA-Markdown-0.37.0-macos-arm64.zip) · [SHA-256](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.37.0/REA-Markdown-0.37.0-macos-arm64.zip.sha256) |
 | 0.38.0 | 编辑手感 | 本次审查与验收的源码 | [ZIP](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.38.0/REA-Markdown-0.38.0-macos-arm64.zip) · [SHA-256](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.38.0/REA-Markdown-0.38.0-macos-arm64.zip.sha256) |
+| 0.39.0 | 主题与写作体验 | 本次审查与验收的源码 | [ZIP](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.39.0/REA-Markdown-0.39.0-macos-arm64.zip) · [SHA-256](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.39.0/REA-Markdown-0.39.0-macos-arm64.zip.sha256) |
 
 ## 源码对应关系
 
@@ -91,3 +92,4 @@
 | 0.36.0 | `49339addfaf4c380dbf0dd561b94926cd4b10bb6a40b5c54b3a508bfb385ea25` | `49339addfaf4c380dbf0dd561b94926cd4b10bb6a40b5c54b3a508bfb385ea25` |
 | 0.37.0 | `fc8ed3fc1422116ac59cfd75d29399a296caeb03a194113d8db904fb6e5d8de9` | `fc8ed3fc1422116ac59cfd75d29399a296caeb03a194113d8db904fb6e5d8de9` |
 | 0.38.0 | `ed94ceecf0271c73a74205f58b7ff81aaee6f2d62f55472e853fac6cbb5dc154` | `ed94ceecf0271c73a74205f58b7ff81aaee6f2d62f55472e853fac6cbb5dc154` |
+| 0.39.0 | `5366d04fdcd02687cf7d68632c43b9d7c23f809ca881939f4eea79694b837b32` | `5366d04fdcd02687cf7d68632c43b9d7c23f809ca881939f4eea79694b837b32` |

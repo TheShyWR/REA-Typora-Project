@@ -84,7 +84,8 @@ export async function createExport(view, name, readImage, format) {
   }
   if (format !== 'htmlPlain') {
     const style = getComputedStyle(view.dom);
-    article.style.fontFamily = style.fontFamily; article.style.fontSize = style.fontSize;
+    article.style.fontFamily = style.fontFamily;
+    article.style.fontSize = style.getPropertyValue('--export-size').trim() || style.fontSize;
     article.style.lineHeight = String(parseFloat(style.lineHeight) / parseFloat(style.fontSize));
     article.style.color = style.color;
     article.style.backgroundColor = getComputedStyle(view.dom.closest('.milkdown')).backgroundColor;
