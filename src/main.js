@@ -8,13 +8,16 @@ import { createSelectionMap } from './mode-selection.js';
 import { currentCodeBlock, editCode, insertSizedTable, inOneTable } from './block-tools.js';
 import { selectedRect } from '@milkdown/kit/prose/tables';
 import { runFormatting } from './formatting.js';
+import { richKey, sourceKey } from './editing-keys.js';
+import { configureEmptyTasks, emptyTasks } from './empty-tasks.js';
+import { trailingConfig } from '@milkdown/kit/plugin/trailing';
 import { Slice, Fragment } from '@milkdown/kit/prose/model';
 import { inlineStyleHandlers, inlineStyleMarks, inlineStyleRemark, maskInlineStyleTags } from './inline-styles.js';
 import { inlineMarkers } from './inline-markers.js';
 import { createWritingSettings, defaultWritingSettings } from './writing-settings.js';
 import { typewriterPlugin, sourceTypewriter } from './typewriter.js';
 import { Crepe } from '@milkdown/crepe';
-import { parserCtx, serializerCtx, editorViewCtx, remarkCtx, remarkStringifyOptionsCtx } from '@milkdown/kit/core';
+import { parserCtx, serializerCtx, editorViewCtx, editorViewOptionsCtx, remarkCtx, remarkStringifyOptionsCtx } from '@milkdown/kit/core';
 import { sourceLineRange } from './source-scroll.js';
 import { sourceHeadings, revealSourceHeading } from './outline.js';
 import { createFileTree } from './file-tree.js';
@@ -53,11 +56,19 @@ let regexResult, regexWorker, regexTimer, regexAfterReplace;
 let sourceLineEnding = '\n';
 let documentRevision = 0, positionFrame = 0, outlineTimer = 0;
 let currentPath, workspacePath, pendingFilesChange = false, checkingFiles = false;
-document.addEventListener('compositionstart', () => { composing = true; }, true);
-document.addEventListener('compositionend', () => { composing = false; }, true);
 let name = '未命名.md', raw = '# 开始写作\n\n让想法在这里生长。输入 **Markdown**，即时看到排版。\n\n## 一个安静的写作空间\n\n- 使用顶部按钮打开和保存文件\n- 输入 `/` 插入标题、表格或代码块\n- 在源码与排版视图之间自由切换\n\n> 好的文字，始于一个简单的念头。\n\n## 今天的计划\n\n- [ ] 记录灵感\n- [ ] 写下第一段\n- [ ] 整理成篇\n', saved = raw, sourceMode = false, loading = true, busy = false;
 const crepe = new Crepe({ root: '#editor', defaultValue: raw, featureConfigs: { [Crepe.Feature.CodeMirror]: { renderPreview: () => null } }, features: { [Crepe.Feature.Latex]: true, [Crepe.Feature.ImageBlock]: false } });
 crepe.editor.config(ctx => ctx.update(remarkStringifyOptionsCtx, options => ({ ...options, bullet: '-', listItemIndent: 'one', handlers: { ...options.handlers, ...inlineStyleHandlers, text: tocTextHandler } })));
+crepe.editor.config(ctx => {
+  configureEmptyTasks(ctx);
+  // A terminal list already accepts a caret. An extra paragraph intercepts Command-Down.
+  ctx.update(trailingConfig.key, options => ({
+    ...options, shouldAppend: (last, state) => !['bullet_list','ordered_list'].includes(last?.type.name) && options.shouldAppend(last, state)
+  }));
+  ctx.update(editorViewOptionsCtx, options => ({
+    ...options, handleKeyDown: (view, event) => !busy && !composing && !loading && !importing && richKey(view, event)
+  }));
+});
 crepe.editor.config(ctx => ctx.update(uploadConfig.key, options => ({ ...options, uploader: async (files, schema) => {
   if (busy || importing || composing) { $('status').textContent = '请完成当前操作后再插入图片'; return []; }
   importing = true;
@@ -94,7 +105,7 @@ crepe.editor.use($view(imageSchema.node, () => node => {
   return { dom, update };
 }));
 crepe.editor.config(ctx => ctx.update(imageSchema.key, previous => context => sizedImageSpec(previous(context))));
-crepe.editor.use(frontMatterRemark).use(frontMatterNode).use(sizedImageRemark).use(inlineStyleRemark).use(inlineStyleMarks);
+crepe.editor.use(frontMatterRemark).use(frontMatterNode).use(sizedImageRemark).use(inlineStyleRemark).use(inlineStyleMarks).use(emptyTasks);
 crepe.editor.use($prose(() => frontMatterGuard(message => { $('status').textContent = message; })));
 crepe.editor.use($prose(() => searchPlugin(renderSearch)));
 crepe.editor.use($prose(() => typewriterPlugin(document.querySelector('main'), () => !loading && !sourceMode && !composing && document.body.classList.contains('typewriter') && !document.body.classList.contains('exporting'))));
@@ -193,7 +204,7 @@ function refresh(syncDraft = true, deferOutline = false) {
   $('title').textContent = name + (dirty ? ' •' : '');
   document.title = `${name}${dirty ? ' •' : ''} — REA Markdown`;
   try {
-    Promise.resolve(syncDraft ? api?.dirty(dirty, raw, imageToken) : undefined).catch(error => {
+    Promise.resolve(syncDraft && !composing ? api?.dirty(dirty, raw, imageToken) : undefined).catch(error => {
       $('status').textContent = `恢复副本更新失败：${error.message || error}`;
     });
   } catch (error) { $('status').textContent = `恢复副本更新失败：${error.message || error}`; }
@@ -407,6 +418,9 @@ function sourceText() {
   return value.replace(/\n/g, () => endings[line++]);
 }
 $('source').addEventListener('input', () => { raw = sourceText(); refresh(true, true); });
+$('source').addEventListener('keydown', event => {
+  if (!busy && !composing && !loading && !importing) sourceKey($('source'), event);
+});
 for (const kind of ['paste', 'drop']) $('source').addEventListener(kind, event => {
   const files = (event.clipboardData || event.dataTransfer)?.files;
   if (files?.length) {
@@ -607,13 +621,20 @@ async function action(kind, file) {
       $('status').textContent = '已复制 Markdown';
     }
     else if (kind === 'pastePlain') {
+      const source = $('source'), view = editorView(), before = raw;
+      const selection = sourceMode ? [source.selectionStart, source.selectionEnd] : view.state.selection;
       const text = await api.plainText();
-      if (text == null) { $('status').textContent = '剪贴板中没有文本'; return; }
+      if (!text) { $('status').textContent = '剪贴板中没有文本'; return; }
+      if (composing || view.composing || raw !== before || (sourceMode
+        ? selection[0] !== source.selectionStart || selection[1] !== source.selectionEnd
+        : !selection.eq(view.state.selection))) {
+        $('status').textContent = '内容或选区已改变，请重新粘贴'; return;
+      }
       if (sourceMode) {
         $('source').focus();
         if (!document.execCommand('insertText', false, text.replace(/\r\n?/g, '\n'))) throw new Error('纯文本粘贴未执行，请在源码编辑区重试');
       } else {
-        const view = editorView(), normalized = text.replace(/\r\n?/g, '\n');
+        const normalized = text.replace(/\r\n?/g, '\n');
         let tr = view.state.tr;
         if (tr.selection.$from.parent.type.spec.code) tr.insertText(normalized);
         else {
@@ -911,6 +932,49 @@ function recordPosition() {
 }
 for (const event of ['selectionchange','select','scroll','keyup','pointerup','focusout']) document.addEventListener(event,recordPosition,true);
 const editorDOM = editorView().dom;
+let composition;
+document.addEventListener('compositionstart', event => {
+  composing = true;
+  composition = null;
+  const field = $('source');
+  if (event.target !== field && !editorDOM.contains(event.target)) return;
+  composition = { raw, revision: documentRevision };
+  if (event.target === field) {
+    Object.assign(composition, { value: field.value, start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection });
+  } else if (event.target === editorDOM) {
+    const view = editorView();
+    composition.state = view.state;
+    view.dispatch(closeHistory(view.state.tr));
+  }
+}, true);
+document.addEventListener('compositionend', event => {
+  const before = composition;
+  if (!before) { composing = false; return; }
+  // Wait for the final WebKit input and ProseMirror DOM flush. Cancellation can
+  // leave just the deletion of the old selection, even across multiple blocks.
+  setTimeout(() => {
+    if (composition !== before) return;
+    const view = editorView();
+    const cancelled = !event.data && documentRevision === before.revision;
+    if (cancelled && before.state) {
+      const { state } = before;
+      if (view.state.doc.eq(state.doc) || view.state.doc.eq(state.tr.deleteSelection().doc)) {
+        view.updateState(state);
+        raw = editorRaw = before.raw;
+      }
+    } else if (cancelled && before.value !== undefined) {
+      const field = $('source'), { start, end, value, direction } = before;
+      if (field.value === value.slice(0, start) + value.slice(end)) {
+        if (start !== end) field.setRangeText(value.slice(start, end), start, start);
+        field.setSelectionRange(start, end, direction);
+        raw = before.raw;
+      }
+    }
+    composition = null; composing = false;
+    refresh();
+    if (pendingFilesChange) void checkFiles();
+  }, 0);
+}, true);
 editorDOM.setAttribute('role','textbox'); editorDOM.setAttribute('aria-label','排版正文');
 editorDOM.setAttribute('aria-multiline','true');
 api?.onAction(action);

@@ -1,5 +1,6 @@
 import { parseInlineStyles, styleTags } from './inline-styles.js';
 import { parseSizedImage } from './image-size.js';
+import { parseEmptyTasks } from './empty-tasks.js';
 import { decodeString } from 'micromark-util-decode-string';
 
 // Pair source-positioned AST blocks with actual editor blocks. Unsupported
@@ -11,7 +12,7 @@ export function createSelectionMap(markdown, ast, doc) {
     if (['paragraph', 'heading', 'tableCell', 'code', 'yaml', 'math'].includes(node.type)) blocks.push(node);
     else node.children?.forEach(collect);
   }
-  collect(parseInlineStyles(ast));
+  collect(parseEmptyTasks(parseInlineStyles(ast), markdown));
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return;
     let text = '';
@@ -49,7 +50,23 @@ export function createSelectionMap(markdown, ast, doc) {
     if (node.type === 'html' && parseSizedImage(node.value)) { append(output, '\ufffc', from, to); return true; }
     if (node.type === 'text') {
       const expression = /\\[!-/:-@[-`{-~]|&(?:#(?:\d{1,7}|x[\da-f]{1,6})|[\da-z]{1,31});|[\s\S]/gi;
-      for (const match of raw.matchAll(expression)) append(output, decodeString(match[0]), from + match.index, from + match.index + match[0].length);
+      const lines = node.value.split('\n'), sourceLines = raw.split('\n');
+      if (lines.length !== sourceLines.length) return false;
+      let offset = from;
+      for (const [i, line] of sourceLines.entries()) {
+        if (i) append(output, '\n', offset - 1, offset);
+        // Markdown includes quote/list prefixes in the source range of a soft break.
+        // Only skip a prefix when the entire decoded remainder matches this AST line.
+        const skip = i ? decodeString(line).length - lines[i].length : 0;
+        if (skip < 0 || /[^> \t]/.test(line.slice(0, skip))) return false;
+        const content = line.slice(skip);
+        if (i && decodeString(content) !== lines[i]) return false;
+        for (const match of content.matchAll(expression)) {
+          const start = offset + skip + match.index;
+          append(output, decodeString(match[0]), start, start + match[0].length);
+        }
+        offset += line.length + 1;
+      }
       return true;
     }
     if (node.type === 'inlineCode') {
