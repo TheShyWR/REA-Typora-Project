@@ -4,8 +4,9 @@ import WebKit
 
 final class EditorWebView: WKWebView {
     var quickOpen: QuickOpen?
+    var referenceUndo: UndoManager?
     // Keep edits to the picker input out of the source textarea's undo history.
-    override var undoManager: UndoManager? { quickOpen?.undoManager ?? super.undoManager }
+    override var undoManager: UndoManager? { quickOpen?.undoManager ?? referenceUndo ?? super.undoManager }
 }
 
 final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WKNavigationDelegate, WKURLSchemeHandler {
@@ -28,6 +29,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
     var starting = true
     var recoveredText: String?
     var pending: URL?
+    var initialHeading: String?
     let workspace = Workspace()
     var quickOpen: QuickOpen? {
         get { web?.quickOpen }
@@ -69,6 +71,9 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         createDocument: () => invoke('createDocument'), createFolder: () => invoke('createFolder'),
         searchWorkspace: (query, matchCase, wholeWord, regex) => invoke('searchWorkspace',query,matchCase,!!wholeWord,!!regex), openSearch: (path,row) => invoke('openSearch',path,row),
         quickStart: () => invoke('quickStart'), quickFiles: () => invoke('quickFiles'),
+        linkStart: () => invoke('linkStart'), linkHeadings: id => invoke('linkHeadings',id),
+        openLink: (path,fragment,token) => invoke('openLink',path,fragment,token),
+        referenceEditing: active => invoke('referenceEditing',active),
         quickSelect: id => invoke('quickSelect',id), quickCancel: () => invoke('quickCancel'),
         fontFamilies: () => invoke('fontFamilies'), exportImage: (src, token) => invoke('exportImage',src,token),
         png: bounds => invoke('png',bounds), exportFile: (format, html) => invoke('exportFile',format,html), preferences: () => invoke('preferences'), savePreferences: patch => invoke('savePreferences',patch),
@@ -141,7 +146,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let allowed = Bundle.main.resourceURL!.appendingPathComponent("web").standardizedFileURL.path + "/"
-        guard let url = action.request.url, url.isFileURL, url.standardizedFileURL.path.hasPrefix(allowed) else { decisionHandler(.cancel); return }
+        guard action.navigationType != .linkActivated, let url = action.request.url, url.isFileURL, url.standardizedFileURL.path.hasPrefix(allowed) else { decisionHandler(.cancel); return }
         decisionHandler(.allow)
     }
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
@@ -218,6 +223,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
             item.representedObject = action; item.target = owner; editMenu.addItem(item)
         }
         section("格式", [
+            ("超链接…","editLink","k"),("打开链接","openLink",""),("复制链接地址","copyLink",""),
             ("正文","formatParagraph","0"),
             ("一级标题","formatHeading1","1"),("二级标题","formatHeading2","2"),("三级标题","formatHeading3","3"),
             ("四级标题","formatHeading4","4"),("五级标题","formatHeading5","5"),("六级标题","formatHeading6","6"),
@@ -684,7 +690,10 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                         catch { window.title = store.displayName; reply(id,["warning":"文档无法打开：" + error.localizedDescription]); return }
                     }
                 } else if !dirty, let current {
-                    web.evaluateJavaScript("window.__nativeDocument(\(json(opened(current,text:store.savedText))))")
+                    var doc = opened(current,text:store.savedText)
+                    doc["initialHeading"] = initialHeading
+                    initialHeading = nil
+                    web.evaluateJavaScript("window.__nativeDocument(\(json(doc)))")
                 } else if !dirty && (!shouldRecover || session.frame != nil) {
                     web.evaluateJavaScript("window.__nativeDocument(\(json(payload("")))); window.__nativeAction('focusEditor')")
                 }
@@ -732,12 +741,32 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 reply(id)
             case "new":
                 guard mayDiscard() else { reply(id); return }; owner.rememberPosition(snapshot()); try store.new(); position = nil; UserDefaults.standard.removeObject(forKey:"lastDocumentPath"); recentWarning = nil; images.setDocument(nil); updateWatches(); dirty = false; window.isDocumentEdited = false; window.title = "未命名.md"; reply(id,payload(""))
-            case "quickStart":
+            case "referenceEditing":
+                web.referenceUndo = args.first as? Bool == true ? UndoManager() : nil
+                reply(id)
+            case "openLink":
+                guard owner.canNavigate(from:self), args.count == 3, let path = args[0] as? String,
+                      let fragment = args[1] as? String, let current, let root = quickRoot,
+                      args[2] as? String == images.token else { throw ImageAssets.failure("请先保存当前文稿，或重新选择链接。") }
+                let target = try Workspace.linkTarget(path,from:current,root:root)
+                if DocumentStore.sameFile(target,current) { reply(id,true); return }
+                try owner.openQuick(target,from:self,heading:fragment.isEmpty ? nil : fragment)
+                reply(id,false)
+            case "linkHeadings":
+                guard let picker = quickOpen, let key = args.first as? String else { throw ImageAssets.failure("请重新选择文档。") }
+                reply(id,try picker.headingSource(key,from:self))
+            case "quickStart", "linkStart":
                 guard owner.canNavigate(from:self) else { throw ImageAssets.failure("请先返回当前文稿。") }
                 quickOpen?.cancel()
                 let picker = QuickOpen(root:quickRoot)
                 quickOpen = picker
-                reply(id,picker.initial(owner.editors,recent:recent.urls,current:self))
+                if method == "linkStart" {
+                    guard let current, let root = quickRoot,
+                          current.standardizedFileURL.pathComponents.starts(with:root.pathComponents) else {
+                        reply(id,error:"保存到当前工作空间后可选择文档，也可手动填写地址。"); return
+                    }
+                    reply(id,current.standardizedFileURL.path)
+                } else { reply(id,picker.initial(owner.editors,recent:recent.urls,current:self)) }
             case "quickFiles":
                 guard let picker = quickOpen else { reply(id); return }
                 Task { @MainActor [weak self] in

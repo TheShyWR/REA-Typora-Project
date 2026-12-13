@@ -17,7 +17,7 @@ export function documentHeadings(doc) {
   return headings;
 }
 
-export function extensionPlugin() {
+export function extensionPlugin(follow) {
   return new Plugin({ props: {
     decorations(state) {
       const headings = documentHeadings(state.doc), decorations = [];
@@ -63,12 +63,12 @@ export function extensionPlugin() {
           view.focus(); return true;
         }
       }
-      const anchor = event.target.closest?.('a[href^="#"]');
+      const anchor = event.target.closest?.('a[href]');
       if (!anchor || view.composing) return false;
+      const href = anchor.getAttribute('href');
+      if (!event.metaKey && !href.startsWith('#')) return false;
       event.preventDefault();
-      let id; try { id = decodeURIComponent(anchor.getAttribute('href').slice(1)); } catch { return true; }
-      const target = [...view.dom.querySelectorAll('h1,h2,h3,h4,h5,h6')].find(el => el.id === id);
-      if (target) { const pos = view.posAtDOM(target, 0); view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(pos))).scrollIntoView().setMeta('addToHistory', false)); view.focus(); }
+      follow(href);
       return true;
     } }
   } });

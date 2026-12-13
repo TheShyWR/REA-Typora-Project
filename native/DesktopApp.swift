@@ -222,8 +222,17 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         !deciding && source === active && source.ready && !source.starting
     }
 
-    func openQuick(_ url: URL, from source: EditorWindow) throws {
-        if let existing = occupant(url,except:nil) { existing.activate(); return }
+    func openQuick(_ url: URL, from source: EditorWindow, heading: String? = nil) throws {
+        if let existing = occupant(url,except:nil) {
+            existing.activate()
+            if let heading {
+                guard existing.ready, !existing.starting else { throw ImageAssets.failure("目标文稿正在载入，请稍后重试。") }
+                let request: [String:Any] = ["fragment":heading,"token":existing.images.token,
+                    "unchanged":!existing.dirty && existing.store.externalState() == "unchanged"]
+                existing.web.evaluateJavaScript("window.__nativeAction('locateHeading',\(existing.json(request)))")
+            }
+            return
+        }
         var session = WindowSession()
         if let root = source.workspace.root, url.standardizedFileURL.pathComponents.starts(with:root.pathComponents) {
             session.workspace = root.path; session.expanded = source.session.expanded
@@ -231,6 +240,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let editor = EditorWindow(owner:self,session:session,recover:false)
         // Decode and establish the exact baseline before presenting a new tab.
         _ = try editor.store.open(url)
+        editor.initialHeading = heading
         editors.append(editor)
         editor.present(tabAfter:source)
     }

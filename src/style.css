@@ -199,3 +199,17 @@ body.exporting { margin:0 }
 #quick-results strong { font-size: 14px; font-weight: 600; }
 #quick-results small { color: var(--rea-accent); font-size: 11px; }
 #quick-results span { grid-column: 1/-1; font-size: 12px; opacity: .8; direction: rtl; text-align: left; unicode-bidi: plaintext; }
+
+#link-dialog, #reference-dialog { width:min(540px,90vw); max-height:90vh; overflow:auto; color:var(--rea-ink); background:var(--rea-paper); }
+#link-dialog h2 { margin:0 0 12px; font-size:18px; }
+#link-dialog label { display:block; margin-top:10px; font-size:13px; }
+#link-dialog :is(input,select), #reference-dialog input { width:100%; min-width:0; padding:7px; color:inherit; background:inherit; border:1px solid #929f8d9e; border-radius:5px; }
+#link-dialog label :is(input,select) { display:block; margin-top:5px; }
+#link-dialog :is([readonly],:disabled) { opacity:.7; }
+#link-dialog [role=status], #reference-dialog [role=status] { font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
+#link-options { max-height:24vh; overflow:auto; }
+#link-options button { display:block; width:100%; text-align:left; font-size:13px; overflow-wrap:anywhere; color:var(--rea-accent); }
+#reference-dialog .reference-actions { flex-wrap:wrap; font-size:13px; gap:2px; }
+.ref-rename { display:flex; align-items:center; gap:8px; margin:12px 0; }
+.ref-rename button { white-space:nowrap; color:var(--rea-accent); }
+#reference-dialog button:disabled { opacity:.5; }

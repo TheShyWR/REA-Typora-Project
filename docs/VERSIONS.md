@@ -1,6 +1,6 @@
 # 版本、源码与下载
 
-以本机 macOS Typora 1.9.4 / 7260 为功能基准。最新版本为 0.42.0，采用 REA Markdown 青蓝折带 R 图标。下表链接对应 GitHub Release；每个安装包均有同名 SHA-256 校验文件。
+以本机 macOS Typora 1.9.4 / 7260 为功能基准。最新版本为 0.43.0，采用 REA Markdown 青蓝折带 R 图标。下表链接对应 GitHub Release；每个安装包均有同名 SHA-256 校验文件。
 
 0.5.0、0.11.0、0.13.0、0.14.0 沿用此前已发布的原始附件。补发的历史安装包在原始已验收包上替换图标与对应资源说明并重新 ad-hoc 签名，保留应用版本和功能。已核对原包校验值、重新解压与签名、其余资源及去签名后的可执行文件字节。公开包的新旧哈希列于下表。
 
@@ -50,6 +50,7 @@
 | 0.40.0 | 原生标签页与会话恢复 | 本次审查与验收的源码 | [ZIP](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.40.0/REA-Markdown-0.40.0-macos-arm64.zip) · [SHA-256](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.40.0/REA-Markdown-0.40.0-macos-arm64.zip.sha256) |
 | 0.41.0 | 文件导航 | 本次审查与验收的源码 | [ZIP](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.41.0/REA-Markdown-0.41.0-macos-arm64.zip) · [SHA-256](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.41.0/REA-Markdown-0.41.0-macos-arm64.zip.sha256) |
 | 0.42.0 | 单文件改名与引用修复 | 本次审查与验收的源码 | [ZIP](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.42.0/REA-Markdown-0.42.0-macos-arm64.zip) · [SHA-256](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.42.0/REA-Markdown-0.42.0-macos-arm64.zip.sha256) |
+| 0.43.0 | 跨文档链接、引用与脚注编辑 | 本次审查与验收的源码 | [ZIP](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.43.0/REA-Markdown-0.43.0-macos-arm64.zip) · [SHA-256](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.43.0/REA-Markdown-0.43.0-macos-arm64.zip.sha256) |
 
 ## 源码对应关系
 
@@ -99,3 +100,4 @@
 | 0.40.0 | `22d7a8ead4d2d9ec3f26c5b0bbf64b22d7913d7f005794a4fd5456e1c57ed03c` | `22d7a8ead4d2d9ec3f26c5b0bbf64b22d7913d7f005794a4fd5456e1c57ed03c` |
 | 0.41.0 | `71ddfa4376423137e7d7981f0853ac3d81f93cb71e9802e430cfcac670c19c95` | `71ddfa4376423137e7d7981f0853ac3d81f93cb71e9802e430cfcac670c19c95` |
 | 0.42.0 | `a9acdf04c7ca38c7e1a8f7f85f23575725ea298cdfc7c4636ed19c3f5d699c57` | `a9acdf04c7ca38c7e1a8f7f85f23575725ea298cdfc7c4636ed19c3f5d699c57` |
+| 0.43.0 | `b39208f881f2a5cdb7f3efb2908907b73fcaea30217b06a91683792b96741f6e` | `b39208f881f2a5cdb7f3efb2908907b73fcaea30217b06a91683792b96741f6e` |

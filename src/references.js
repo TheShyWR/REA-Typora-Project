@@ -58,7 +58,8 @@ export function referenceEntries(text, tree) {
   function visit(node) {
     if (names[node.type] && node.position) {
       const { start, end } = node.position;
-      entries.push({ type: node.type, name: names[node.type], id: node.identifier, start: start.offset,
+      entries.push({ type: node.type, name: names[node.type], id: node.identifier, label: node.label,
+        url: node.url, form: node.referenceType, start: start.offset,
         end: end.offset, line: start.line, fragment: text.slice(start.offset, end.offset) });
     }
     node.children?.forEach(visit);
@@ -72,7 +73,73 @@ export function relatedEntries(entries, entry) {
   const family = entries.filter(other => entry.id != null && entry.id === other.id && other.type.startsWith('footnote') === footnote);
   const definition = family.find(other => other.type === (footnote ? 'footnoteDefinition' : 'definition'));
   const refs = family.filter(other => other.type.endsWith('Reference'));
-  return { definition, next: refs[(refs.indexOf(entry) + 1) % refs.length] };
+  return { definition, family, next: refs[(refs.indexOf(entry) + 1) % refs.length] };
+}
+
+// Change label tokens only. Shorthand needs an explicit label to preserve its visible text.
+export function renameReferenceGroup(text, entries, entry, label, parse) {
+  const { family, definition } = relatedEntries(entries, entry);
+  if (!definition || family.filter(e => e.type === definition.type).length !== 1) {
+    throw Error('请先处理缺失或重复的定义');
+  }
+  const foot = entry.type.startsWith('footnote');
+  if (!/^[\p{L}\p{N}\p{M}_. -]{1,128}$/u.test(label) || label.trim() !== label || (foot && label.includes(' '))) {
+    throw Error('请输入有效标签，脚注标签不能包含空格');
+  }
+  const id = parse(foot ? '[^' + label + ']: note' : '[' + label + ']: url').children[0]?.identifier;
+  if (!id || entries.some(e => e.id === id && e.type.startsWith('footnote') === foot && e.id !== entry.id)) {
+    throw Error('标签已存在或无法解析');
+  }
+  if (label === definition.label) return text;
+  return rewriteLabels(text,entries,new Map(family.map(e => [e,{label,id}])),parse);
+}
+
+export function renumberFootnotes(text, entries, parse) {
+  const numbers = new Map(), definitions = new Set();
+  for (const e of entries) {
+    if (e.type === 'footnoteReference' && !numbers.has(e.id)) numbers.set(e.id,String(numbers.size+1));
+    if (e.type === 'footnoteDefinition') {
+      if (definitions.has(e.id)) throw Error('存在重复的脚注定义，请先核对');
+      definitions.add(e.id);
+    }
+  }
+  if (!numbers.size || numbers.size !== definitions.size) throw Error('请先核对未引用的脚注定义');
+  const changes = new Map();
+  for (const e of entries) {
+    if (!e.type.startsWith('footnote')) continue;
+    const label = numbers.get(e.id);
+    if (!label || !definitions.has(e.id)) throw Error('脚注引用与定义不匹配');
+    changes.set(e,{label,id:label});
+  }
+  return rewriteLabels(text,entries,changes,parse);
+}
+
+function rewriteLabels(text, entries, changes, parse) {
+  const edits = Array.from(changes, ([e,{label}]) => {
+    const foot = e.type.startsWith('footnote');
+    if (e.form === 'shortcut') return { start:e.end, end:e.end, value:'[' + label + ']' };
+    const bracket = foot || e.type === 'definition' ? 0 : e.fragment.lastIndexOf('[');
+    const start = e.start + bracket + (foot ? 2 : 1);
+    const end = text.indexOf(']', start);
+    if (bracket < 0 || end < start || end >= e.end || /[\\\r\n]/.test(text.slice(start, end))) {
+      throw Error('无法可靠定位原标签，请在源码中核对');
+    }
+    return { start, end, value:label };
+  }).sort((a,b) => a.start - b.start);
+  let cursor = 0;
+  const chunks = [];
+  for (const edit of edits) {
+    if (edit.start < cursor) throw Error('标签范围重叠');
+    chunks.push(text.slice(cursor, edit.start), edit.value);
+    cursor = edit.end;
+  }
+  const next = chunks.join('') + text.slice(cursor);
+  const checked = referenceEntries(next, parse(next));
+  if (checked.length !== entries.length || entries.some((e,i) => checked[i].type !== e.type ||
+      checked[i].url !== e.url || checked[i].id !== (changes.get(e)?.id ?? e.id))) {
+    throw Error('改名会改变其他引用或普通文字，请更换标签');
+  }
+  return next;
 }
 
 // Validate in the whole document. Unresolved Markdown references are plain
@@ -83,7 +150,7 @@ export function editedReference(text, entry, value, parse) {
     other.end === entry.start + value.length && other.type === entry.type);
   if (!match) throw Error('请保留当前项的 Markdown 结构；引用须有对应定义');
   if ((entry.type === 'definition' || entry.type === 'footnoteDefinition') && match.id !== entry.id) {
-    throw Error('定义标签需与现有引用对应；如需整体改名，请在源码中同时编辑引用');
+    throw Error('定义标签需与现有引用对应，请用“整组改名”同时更新引用');
   }
   return next;
 }

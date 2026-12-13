@@ -130,6 +130,18 @@ final class QuickOpen {
         }
         try owner.openQuick(url,from:source)
     }
+
+    func headingSource(_ id: String, from source: EditorWindow) throws -> String {
+        guard case .file(let file) = targets[id], let root, root == source.quickRoot,
+              source.owner.canNavigate(from:source) else { throw ImageAssets.failure("文件列表已变化，请重新选择。") }
+        let url = try file.validate(in:root)
+        let handle = try FileHandle(forReadingFrom:url)
+        defer { try? handle.close() }
+        let limit = 2 * 1024 * 1024
+        let data = try handle.read(upToCount:limit + 1) ?? Data()
+        guard data.count <= limit else { throw ImageAssets.failure("文件超过 2 MiB，请手动填写标题片段。") }
+        return try DocumentStore.decode(data)
+    }
 }
 
 extension EditorWindow {

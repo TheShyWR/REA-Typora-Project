@@ -2,7 +2,8 @@ import { createExport, pdfPages } from './export-document.js';
 import { palettes, paletteNames, paletteCSS } from './theme.js';
 import { showPalettes, setupThemeEditor } from './theme-editor.js';
 import { sizedImageRemark, sizedImageSpec } from './image-size.js';
-import { extensionPlugin, tocTextHandler, insertExtension } from './extensions.js';
+import { extensionPlugin, tocTextHandler, insertExtension, documentHeadings } from './extensions.js';
+import { showLinkEditor, linkAt, splitAddress, headingTargets } from './document-links.js';
 import { extensionPreviews, waitForDiagrams } from './diagram-preview.js';
 import { capturePosition } from './window-position.js';
 import { createSelectionMap } from './mode-selection.js';
@@ -115,7 +116,7 @@ crepe.editor.use($prose(() => typewriterPlugin(document.querySelector('main'), (
 crepe.editor.use($prose(() => inlineMarkers((range, side) => {
   if (!busy && !loading && !composing && !sourceMode) editInlineSpan(range, side);
 })));
-crepe.editor.use($prose(extensionPlugin)).use($prose(extensionPreviews));
+crepe.editor.use($prose(() => extensionPlugin(followLink))).use($prose(extensionPreviews));
 await crepe.editor.remove(remarkInlineLinkPlugin);
 crepe.editor.use(referenceDefinition).use(referenceLink).use(referenceImages);
 await crepe.create();
@@ -318,6 +319,82 @@ async function load(doc) {
 function selectionMap() {
   return crepe.editor.action(ctx => createSelectionMap(raw, ctx.get(remarkCtx).parse(raw), ctx.get(editorViewCtx).state.doc));
 }
+function locateHeading(fragment) {
+  const view = editorView(), source = $('source');
+  const items = headingTargets(sourceMode ? sourceHeadings(source.value,parseMoveSource) : documentHeadings(view.state.doc));
+  const key = fragment.normalize().toLowerCase();
+  let target = items.find(h => h.id === key) ?? items.find(h => h.title.normalize().toLowerCase() === key);
+  if (!sourceMode && !target) {
+    const element = [...view.dom.querySelectorAll('h1,h2,h3,h4,h5,h6')].find(el => el.id === fragment);
+    if (element) target = {pos:view.posAtDOM(element,0)-1,title:element.textContent};
+  }
+  if (!target) { $('status').textContent = '未找到目标标题：' + fragment; return; }
+  if (sourceMode) revealSourceHeading(source,target.from,target.to);
+  else {
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc,target.pos+1)).scrollIntoView().setMeta('addToHistory',false));
+    view.focus();
+  }
+  $('status').textContent = '已定位到标题：' + target.title;
+}
+async function followLink(href) {
+  if (loading || composing || importing || document.body.inert || editorView().composing) return;
+  try {
+    const {path,fragment} = splitAddress(href);
+    if (path && !currentPath) throw Error('请先保存文稿再打开相对链接');
+    if (path && !await api.openLink(path,fragment,imageToken)) return;
+    if (fragment) locateHeading(fragment);
+  } catch (error) { $('status').textContent = error.message; }
+}
+function applyLinkEdit(dialog, next, start, end, value) {
+  const source = $('source'), view = editorView();
+  if (sourceMode) {
+    if (new Set(raw.match(/\r\n|[\r\n]/g)).size > 1 &&
+        value.split('\n').length !== source.value.slice(start,end).split('\n').length) {
+      throw Error('混合换行文件请保持片段行数，或在源码中直接编辑');
+    }
+    // Return undo registration to the document before inserting the source edit.
+    if (dialog.id === 'link-dialog') api.quickCancel();
+    else api.referenceEditing?.(false);
+    dialog.close();
+    source.focus(); source.setSelectionRange(start,end);
+    if (!document.execCommand('insertText',false,value)) {
+      $('status').textContent = '源码替换未执行，请重新选择';
+      return;
+    }
+    raw = sourceText(); refresh();
+  } else {
+    if (protectionReason(next)) throw Error('此写法需要源码保护，请定位到源码编辑');
+    const parsed = crepe.editor.action(ctx => ctx.get(parserCtx)(next));
+    if (!parsed || richSource(parsed) !== next) throw Error('排版保存会改变原文，请定位到源码编辑');
+    const tr = view.state.tr.replaceWith(0,view.state.doc.content.size,parsed.content);
+    if (dialog.id === 'link-dialog') {
+      const pos = createSelectionMap(next,parseMoveSource(next),tr.doc)?.toRich(start + value.length,-1);
+      if (pos != null) tr.setSelection(TextSelection.near(tr.doc.resolve(pos))).scrollIntoView();
+    }
+    view.dispatch(closeHistory(tr));
+    view.dispatch(closeHistory(view.state.tr).setMeta('addToHistory',false));
+    dialog.close();
+    view.focus();
+  }
+}
+function linkCommand(kind) {
+  const source = $('source'), view = editorView(), revision = documentRevision, before = raw;
+  const text = sourceMode ? source.value : raw;
+  const range = sourceMode ? {anchor:source.selectionStart,head:source.selectionEnd} : selectionMap()?.toSourceSelection(view.state.selection);
+  if (!range) throw Error('无法确认当前位置，请切换到源码模式');
+  const start = Math.min(range.anchor,range.head), end = Math.max(range.anchor,range.head);
+  if (kind !== 'editLink') {
+    const entry = linkAt(text,parseMoveSource(text),start,end);
+    if (!entry?.url) throw Error('请将光标放在要操作的链接内');
+    if (kind === 'openLink') return followLink(entry.url);
+    return api.copyMarkdown(entry.url).then(() => { $('status').textContent = '已复制链接地址'; });
+  }
+  const dialog = $('link-dialog');
+  showLinkEditor({dialog, api, text, start, end, parse:parseMoveSource,
+    current: () => !composing && !view.composing && before === raw && revision === documentRevision,
+    apply: change => applyLinkEdit(dialog,change.next,change.start,change.end,change.value)
+  });
+}
 function editInlineSpan(range, side) {
   const view = editorView(), selection = view.state.selection;
   const span = selectionMap()?.inlineSpan(range?.from ?? selection.from, range?.to ?? selection.to, range?.token);
@@ -473,7 +550,7 @@ function blockDialog(kind) {
   dialog.showModal();
 }
 async function action(kind, file) {
-  if ($('quick-open')?.open || globalThis.document?.body?.inert) return;
+  if ($('quick-open')?.open || $('link-dialog')?.open || globalThis.document?.body?.inert) return;
   if ($('theme-editor')?.hidden === false || $('new-table')?.open || $('edit-code-block')?.open || $('reference-dialog')?.open || $('inline-dialog')?.open) return;
   if ($('preferences').open && !['preferences', 'closePreferences', 'resetPreferences'].includes(kind)) return;
   if (importing) { $('status').textContent = '图片正在导入，请稍后再操作'; return; }
@@ -481,7 +558,7 @@ async function action(kind, file) {
   if (composing && (kind.startsWith('palette-') || kind.startsWith('zoom') || ['theme','themeSystem','focus','importTheme','exportTheme'].includes(kind) || kind.startsWith('extension') || kind.startsWith('format') || ['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','attachmentFolder','documentHistory','replaceWorkspace','imageSize','copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'duplicate', 'importDocument', 'html', 'htmlPlain', 'odt', 'rtf', 'epub', 'png', 'docx', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
     $('status').textContent = '请先完成当前输入法候选字，再执行操作'; return;
   }
-  if ((kind === 'quickOpen' || kind === 'locateSearch') && (loading || composing)) return;
+  if (['quickOpen','locateSearch','locateHeading','editLink','openLink','copyLink'].includes(kind) && (loading || composing)) return;
   if (kind === 'quickOpen') { void showQuickOpen(); return; }
   busy = true;
   try {
@@ -489,6 +566,12 @@ async function action(kind, file) {
       if (composing) return;
       if (kind === 'focusEditor') focusEditor();
       else (document.querySelector('#files [aria-current="page"]') || document.querySelector('[data-action="folder"]')).focus();
+    }
+    else if (['editLink','openLink','copyLink'].includes(kind)) await linkCommand(kind);
+    else if (kind === 'locateHeading') {
+      if (file.token !== imageToken || !file.unchanged || raw !== saved) {
+        $('status').textContent = '目标文稿有改动，已保留编辑位置';
+      } else locateHeading(file.fragment);
     }
     else if (kind === 'source') await toggleSource();
     else if (['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','documentHistory'].includes(kind)) {
@@ -577,7 +660,7 @@ async function action(kind, file) {
       const offset = sourceMode ? source.selectionStart : selectionMap()?.toSource(view.state.selection.from) ?? 0;
       const selectedNode = view.state.selection.node;
       const selectedDefinition = !sourceMode && selectedNode?.type.name === 'reference_definition' ? selectedNode.attrs.identifier : null;
-      const opened = showReferencePanel({ dialog: $('reference-dialog'), text, offset, selectedDefinition,
+      const opened = showReferencePanel({ dialog: $('reference-dialog'), text, offset, selectedDefinition, follow:followLink,
         parse: value => crepe.editor.action(ctx => ctx.get(remarkCtx).parse(value)),
         current: () => !composing && !view.composing && before === raw && revision === documentRevision,
         reveal(entry) {
@@ -586,30 +669,11 @@ async function action(kind, file) {
           revealSourceHeading(source, entry.start, entry.end);
         },
         apply(next, entry, value) {
-          if (sourceMode) {
-            if (new Set(raw.match(/\r\n|[\r\n]/g)).size > 1 &&
-                value.split('\n').length !== entry.fragment.split('\n').length) {
-              throw Error('混合换行文件请保持片段行数，或在源码中直接编辑');
-            }
-            $('reference-dialog').close();
-            source.focus(); source.setSelectionRange(entry.start, entry.end);
-            if (!document.execCommand('insertText', false, value)) {
-              $('reference-dialog').showModal(); throw Error('源码替换未执行');
-            }
-            raw = sourceText(); refresh();
-          } else {
-            if (protectionReason(next)) throw Error('此写法需要源码保护，请定位到源码编辑');
-            const parsed = crepe.editor.action(ctx => ctx.get(parserCtx)(next));
-            if (!parsed || richSource(parsed) !== next) throw Error('排版保存会改变原文，请定位到源码编辑');
-            const tr = view.state.tr.replaceWith(0, view.state.doc.content.size, parsed.content);
-            view.dispatch(closeHistory(tr));
-            view.dispatch(closeHistory(view.state.tr).setMeta('addToHistory', false));
-            $('reference-dialog').close();
-            view.focus();
-          }
+          applyLinkEdit($('reference-dialog'),next,entry.start,entry.end,value);
         }
       });
-      if (!opened) $('status').textContent = '当前文档没有可定位的链接或脚注';
+      if (opened) api.referenceEditing?.(true);
+      else $('status').textContent = '当前文档没有可定位的链接或脚注';
     }
     else if (kind.startsWith('extension')) {
       if (sourceMode) { $('status').textContent = '请切换到排版模式插入扩展语法'; return; }
@@ -944,6 +1008,7 @@ $('findbar').onkeydown = event => {
 };
 let resumeFocus, frozenText;
 window.__nativeCloseState = () => {
+  if ($('link-dialog').open) return null;
   if ($('quick-open').open) $('quick-open').close();
   if (busy || loading || composing || importing || document.body.inert || $('preferences').open || $('inline-dialog').open || $('reference-dialog').open || $('new-table').open || $('edit-code-block').open) return null;
   const position = capturePosition(sourceMode,$('source'),editorView(),document.querySelector('main'));
@@ -1025,7 +1090,11 @@ document.addEventListener('compositionend', event => {
 editorDOM.setAttribute('role','textbox'); editorDOM.setAttribute('aria-label','排版正文');
 editorDOM.setAttribute('aria-multiline','true');
 api?.onAction(action);
-api?.onDocument(doc => load(doc));
+$('reference-dialog').addEventListener('close', () => api?.referenceEditing?.(false));
+api?.onDocument(async doc => {
+  await load(doc);
+  if (doc.initialHeading && doc.imageToken === imageToken) locateHeading(doc.initialHeading);
+});
 async function checkFiles() {
   if (!api || busy || importing || composing || checkingFiles) return;
   pendingFilesChange = false; checkingFiles = true;

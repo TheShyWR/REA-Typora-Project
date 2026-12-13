@@ -4,6 +4,7 @@ import { parseSizedImage } from './image-size.js';
 // The destination token excludes the label and title, even in an image nested
 // in a link. Keep parser coordinates off the AST consumed by the editor.
 const destinations = new WeakMap();
+export const destinationSpan = node => destinations.get(node);
 export function moveReferenceOffsets() {
   const data = this.data();
   function remember(token) {

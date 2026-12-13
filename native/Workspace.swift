@@ -43,6 +43,38 @@ final class Workspace {
         }
         return url
     }
+    // Validate every component before consuming ".." so a symlink cannot disappear in normalization.
+    static func linkTarget(_ path: String, from document: URL, root: URL) throws -> URL {
+        let invalid = ImageAssets.failure("仅能打开工作空间内的相对文档链接，不能越界或经过符号链接。")
+        let source = document.standardizedFileURL
+        let base = root.standardizedFileURL
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.hasSuffix("/"), !path.contains("?"), !path.contains("#"),
+              source.pathComponents.starts(with:base.pathComponents),
+              source.resolvingSymlinksInPath().standardizedFileURL.path == source.path,
+              base.resolvingSymlinksInPath().standardizedFileURL.path == base.path else { throw invalid }
+        var url = source.deletingLastPathComponent()
+        let parts = path.components(separatedBy:"/")
+        for (i, part) in parts.enumerated() {
+            if part == "." { continue }
+            if part == ".." {
+                guard url.path != base.path else { throw invalid }
+                url.deleteLastPathComponent()
+                continue
+            }
+            guard let name = part.removingPercentEncoding, !name.isEmpty, !name.hasPrefix("."),
+                  !name.contains("/"), !name.contains("\\"), !name.contains(":"),
+                  name.rangeOfCharacter(from:.controlCharacters) == nil else { throw invalid }
+            url.appendPathComponent(name)
+            guard let info = try? url.resourceValues(forKeys:[.isSymbolicLinkKey,.isPackageKey,.isHiddenKey,.isDirectoryKey,.isRegularFileKey]) else {
+                throw ImageAssets.failure("未找到链接目标或无法读取：" + url.path)
+            }
+            guard info.isSymbolicLink != true, info.isPackage != true, info.isHidden != true,
+                  i == parts.count - 1 ? info.isRegularFile == true : info.isDirectory == true else { throw invalid }
+        }
+        guard parts.last != ".", parts.last != "..", extensions.contains(url.pathExtension.lowercased()),
+              url.resolvingSymlinksInPath().standardizedFileURL.path == url.path else { throw invalid }
+        return url
+    }
     func create(in parentPath: String, name: String, directory: Bool) throws -> URL {
         let parent = try inside(parentPath)
         let info = try parent.resourceValues(forKeys:keys)
