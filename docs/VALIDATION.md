@@ -2,7 +2,7 @@
 
 ## 验证入口
 
-当前版本为 0.40.0。以下按版本记录实际执行的验收。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
+当前版本为 0.41.0。以下按版本记录实际执行的验收。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
 
 本机持久验证目录：`/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w`。测试脚本和样例留在该目录的 `outputs/0.*-validation/`，不放回源码仓库。仓库没有 `npm test`。
 
@@ -11,20 +11,32 @@ cd /Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w
 node --test outputs/0.*-validation/*.test.mjs
 ```
 
-以下命令从仓库根运行。浏览器测试读取当前 `dist/`，修改前端后先用 `npm run build:mac` 更新构建。只复核已归档的 0.40.0 时，设置 `evidence` 后运行最后一条即可，无需重新打包。
+以下命令从仓库根运行。浏览器测试读取当前 `dist/`，修改前端后先用 `npm run build:mac` 更新构建。只复核已归档的 0.41.0 时，设置 `evidence` 后运行最后一条即可，无需重新打包。
 
 ```sh
-evidence=/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w/outputs/0.40.0-validation
+evidence=/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w/outputs/0.41.0-validation
 zsh "$evidence/native.zsh"
 zsh "$evidence/regress.zsh"
 python3 "$evidence/check-final.py"
 ```
 
-原生回归串联历史夹具、0.39 的写作偏好和 0.40 的会话检查，真实转换依赖 0.27.0 目录下留存的 Pandoc。浏览器脚本包含上述 JS 测试、九组实际前端与原生桥替身回归，以及组合输入专项。`check-final.py` 检查该版归档应用、原件、草稿、会话和偏好快照，公开下载比对另见[发布流程](RELEASING.md)。
+原生回归串联历史夹具、0.39 的写作偏好、0.40 的会话和 0.41 的导航检查，真实转换依赖 0.27.0 目录下留存的 Pandoc。浏览器脚本包含上述 JS 测试、十组实际前端与原生桥替身回归，以及组合输入专项。`check-final.py` 检查该版归档应用、原件、草稿、会话及外部改写，公开下载比对另见[发布流程](RELEASING.md)。
 
-实机验收先发现当前会话的 Computer Use 接口并读取工具说明。0.40.0 使用 `cua_repl` 和 `cua.getApp(完整路径)`。新会话、内核重置或换包后，重新绑定目标并验证一次可撤回的界面操作。核对解压 app 路径及辅助功能树里的 Web 资源 URL，避免同名旧进程干扰。分别记录浏览器替身、原生测试和最终包实机结果。对照 Typora 时若出现信息窗口，可点正常的“关闭”按钮后重新核对当前文档，再继续原定步骤。若无法恢复操作，记录实际提示并及时告知用户，不改授权设置。
+实机验收先发现当前会话的 Computer Use 接口并读取工具说明。0.41.0 使用 `cua_repl` 和 `cua.getApp(完整路径)`。新会话、内核重置或换包后，重新绑定目标并验证一次可撤回的界面操作。核对解压 app 路径及辅助功能树里的 Web 资源 URL，避免同名旧进程干扰。分别记录浏览器替身、原生测试和最终包实机结果。对照 Typora 时若出现信息窗口，可点正常的“关闭”按钮后重新核对当前文档，再继续原定步骤。若无法恢复操作，记录实际提示并及时告知用户，不改授权设置。
 
-把可重跑脚本、夹具、失败记录、解压包及公开回下载凭证及时放入本版持久目录。0.40.0 的最终包在 `release-package/`，发布回执在 `public/publication-receipt.json`，归档文件可用同目录下的 `check-final.py` 复核。更早的暂停说明记录当时状态。
+把可重跑脚本、夹具、失败记录、解压包及公开回下载凭证及时放入本版持久目录。0.41.0 的最终包在 `release-package/`，发布回执在 `public/publication-receipt.json`，归档文件可用同目录下的 `check-final.py` 复核。更早的暂停说明记录当时状态。
+
+## 0.41.0 文件导航（2026-12-13）
+
+证据在 `outputs/0.41.0-validation/`。基准原件见 `originals/`，原版对照见 `base/observed.txt` 和 `typora-tested/`。最终包用 Computer Use 核对 `release-package/REA Markdown.app` 的完整 Web 资源路径。样例使用独立临时副本，原始输入及结果已归档在 `shipping-before/`、`shipping/`、`changes/` 和 `large/`。
+
+- Typora 1.9.4 / 7260 实测文件菜单、⇧⌘O、顶部搜索框、最近文件、位置及递归匹配。输入 twin 区分 East 和 West 下的同名文件，输入 east 只匹配 East，twn 未匹配。Esc 取消后重开保留查询。方向键及回车触发信息窗，正常点击“关闭”并重新启动复测后，最近列表有两份文件，窗口列表仍只见原稿。未确认原版最终切页方式。未命名稿禁用“显示简介…”，磁盘稿打开访达的系统简介，核对名称、目录和 40 字节大小。REA 沿用 ⇧⌘O，原独立窗口打开快捷键调整为 ⌥⌘O。
+- 最终 JS 162/162，实际前端与桥替身十组、组合输入取消和快速重输通过，见 `regression-qZP0LtQ5/`。新增匹配、限制、过期返回、鼠标选择、组合输入期间回车、冻结、定位及撤销测试。小窗口截图见 `images-JENmnE/picker.png`。原生五组 32、21、28、48、27 项，批量恢复 11 组，移动 18、19 项，副本与保存 26 项，转换 41 项，写作偏好 29 项，会话 12 项通过。新增导航 28 项含链接、同字节替换、千文件上限、后台取消及无效编码，见 `final-native.log`。
+- 开发包复现 /private/tmp 与 /tmp 表示差异，统一枚举路径后通过，保留目录和身份检查。首包 23 项旧入口测试未提供完整 DOM，新面板检查改用可选访问，未改旧断言。第二包实测源码输入 x 后粘贴快速打开查询，再经目录树返回，首次 ⌘Z 撤销的是查询，x 仍留在源码。窗口层单独分配撤销管理器后仍复现。最终由 WKWebView 为快速打开单独管理撤销，原件与修复前结果分别归档。见 `dev/`、`first-package/`、`second-package/`。
+- 最终 0.41.0 (43) 实测两份同名文件、上下键循环与回车、目录及中文片段、Esc 和重新查询、原生标签、独立窗口与全屏。访达简介正确显示 Orchard 和 West 目录的同名稿。无效 UTF-8 不开空页，符号链接不列出。移走文件、用相同内容替换已列出的最近文件、关闭未命名目标页，旧选择均被拒。未命名草稿跨窗切回及关闭取消保留 draft 内容。含 1105 个子目录文件的样例实测取消重开、数量限制和筛选 Sheet0750。
+- 工作空间搜索在当前文档及另一标签的第 3 行分别选中 Apple、pear。未保存稿和外部改写仅转到已有页，保留编辑位置。West 外部改写后保存被拒，最终文件仍为外部 CRLF 内容。排版与源码输入分别单步撤销重做。重放第二包故障时，源码 18 个字符一次撤销回到 17，重做为 18，输入查询并取消后一次撤销回到 17，保存还原原字节。快速打开选中当前脏稿不会重置撤销。
+- 正常退出再启动后五页顺序、工作空间、已展开目录、中文文件的反向 Delta 选区和 Apple 选区恢复。West 读取最新磁盘内容。全部关闭后空会话标记正确。ZIP、严格签名、67 个解压文件、图片、带图原稿、BOM 和混合行尾等逐字节比对见 `check-final.py`、`final-bytes.log` 及 `ui-tested.txt`。
+- 尚未支持原版固定位置及目录条目。网络卷延迟、真实输入法候选态与完整 VoiceOver 未做专项验收。扫描边界和最近路径处理见[文件操作说明](FILE_OPERATIONS.md)。
 
 ## 0.40.0 原生标签页与会话恢复（2026-12-13）
 

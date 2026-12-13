@@ -177,3 +177,25 @@ body.exporting { margin:0 }
 #new-table label, #edit-code-block label { display: block; margin: .6em 0; }
 #new-table input, #edit-code-block input, #block-body { display: block; width: 100%; }
 #block-body { font: 14px/1.5 ui-monospace, monospace; white-space: pre; }
+
+#quick-open {
+  margin: 5vh auto auto; padding: 0; width: min(520px, 90vw); color: var(--rea-ink); background: var(--rea-paper);
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 12px;
+  box-shadow: 0 12px 44px #0003, 0 2px 6px #0001;
+}
+#quick-open::backdrop { background: #101c181a; }
+.quick-query, .quick-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; }
+.quick-query { border-bottom: 1px solid #8884; }
+.quick-query input { flex: 1; min-width: 0; padding: 5px 0; font-size: 16px; border: none; outline: none; color: inherit; background: transparent; caret-color: var(--rea-accent); }
+.quick-query button { font-size: 11px; border: 1px solid #8886; padding: 3px 6px; }
+.quick-summary { border-top: 1px solid #8884; font-size: 12px; }
+.quick-summary span:last-child { white-space: nowrap; opacity: .75; }
+#quick-results { max-height: min(440px, 60vh); padding: 5px; overflow-y: auto; }
+#quick-results:empty { display: none; }
+#quick-results [role=option] { display: grid; grid-template-columns: minmax(0,1fr) auto; padding: 8px 11px; gap: 3px 8px; border-radius: 7px; cursor: pointer; }
+#quick-results [role=option]:hover { background: color-mix(in srgb, var(--rea-ink) 7%, transparent); }
+#quick-results [aria-selected=true] { background: color-mix(in srgb, var(--rea-accent) 15%, var(--rea-paper)); box-shadow: inset 3px 0 var(--rea-accent); }
+#quick-results strong, #quick-results span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#quick-results strong { font-size: 14px; font-weight: 600; }
+#quick-results small { color: var(--rea-accent); font-size: 11px; }
+#quick-results span { grid-column: 1/-1; font-size: 12px; opacity: .8; direction: rtl; text-align: left; unicode-bidi: plaintext; }

@@ -2,6 +2,12 @@ import Cocoa
 import UniformTypeIdentifiers
 import WebKit
 
+final class EditorWebView: WKWebView {
+    var quickOpen: QuickOpen?
+    // Keep edits to the picker input out of the source textarea's undo history.
+    override var undoManager: UndoManager? { quickOpen?.undoManager ?? super.undoManager }
+}
+
 final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WKNavigationDelegate, WKURLSchemeHandler {
     unowned let owner: DesktopApp
     var session: WindowSession
@@ -12,7 +18,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
     }
     var window: NSWindow!
     var normalFrame: NSRect?
-    var web: WKWebView!
+    var web: EditorWebView!
     let store = DocumentStore()
     let images = ImageAssets()
     var current: URL? { store.current }
@@ -23,6 +29,10 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
     var recoveredText: String?
     var pending: URL?
     let workspace = Workspace()
+    var quickOpen: QuickOpen? {
+        get { web?.quickOpen }
+        set { web?.quickOpen = newValue }
+    }
     let watcher = FileWatcher()
     let preferences = WritingPreferences()
     var recent: RecentDocuments { owner.recent }
@@ -57,7 +67,9 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         restoreWorkspace: () => invoke('restoreWorkspace'), closeWorkspace: () => invoke('closeWorkspace'),
         listFolder: path => invoke('listFolder', path),
         createDocument: () => invoke('createDocument'), createFolder: () => invoke('createFolder'),
-        searchWorkspace: (query, matchCase, wholeWord, regex) => invoke('searchWorkspace',query,matchCase,!!wholeWord,!!regex), openSearch: path => invoke('openSearch',path),
+        searchWorkspace: (query, matchCase, wholeWord, regex) => invoke('searchWorkspace',query,matchCase,!!wholeWord,!!regex), openSearch: (path,row) => invoke('openSearch',path,row),
+        quickStart: () => invoke('quickStart'), quickFiles: () => invoke('quickFiles'),
+        quickSelect: id => invoke('quickSelect',id), quickCancel: () => invoke('quickCancel'),
         fontFamilies: () => invoke('fontFamilies'), exportImage: (src, token) => invoke('exportImage',src,token),
         png: bounds => invoke('png',bounds), exportFile: (format, html) => invoke('exportFile',format,html), preferences: () => invoke('preferences'), savePreferences: patch => invoke('savePreferences',patch),
         importTheme: () => invoke('importTheme'), exportTheme: css => invoke('exportTheme',css),
@@ -78,7 +90,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         config.setURLSchemeHandler(self,forURLScheme:"rea-image")
         config.userContentController.add(self, name: "desktop")
         config.userContentController.addUserScript(WKUserScript(source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        web = WKWebView(frame: .zero, configuration: config)
+        web = EditorWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 820), styleMask: [.titled,.closable,.miniaturizable,.resizable], backing: .buffered, defer: false)
         window.title = pending?.lastPathComponent ?? store.displayName
@@ -168,7 +180,8 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         ])
         section("文件操作", [("恢复中断的批量替换…","recoverReplacement",""),("移动当前文档…","moveDocument",""),("当前文档移到废纸篓…","trashDocument",""),("移动工作空间子目录…","moveFolder",""),("重命名工作空间子目录…","renameFolder",""),("子目录移到废纸篓…","trashFolder",""),("附件目录设置…","attachmentFolder",""),("选中图片的显示宽度…","imageSize",""),("文档历史…","documentHistory","")])
         section("文件", [
-            ("新建","new","n"),("新建窗口","newWindow","N"),("在新标签页打开…","openTab",""),("在新窗口打开…","openWindow","O"),("打开…","open","o"),
+            ("新建","new","n"),("新建窗口","newWindow","N"),("在新标签页打开…","openTab",""),("在新窗口打开…","openWindow","o"),("打开…","open","o"),
+            ("快速打开…","quickOpen","O"),("显示简介…","fileInfo",""),
             ("在访达中显示","showInFinder",""),("关闭","close","w"),("全部关闭","closeAll","w"),
             ("保存","save","s"),("另存为…","saveAs","S"),("复制","duplicate",""),("保存全部打开的文件…","saveAll","s"),
             ("重新载入","reload",""),("文档历史…","documentHistory",""),("重命名当前文件…","rename",""),("移动当前文档…","moveDocument",""),
@@ -196,7 +209,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
             ("跟随系统","themeSystem",""),("导入主题…","importTheme",""),("导出当前主题…","exportTheme",""),
             ("写作设置…","preferences","")
         ])
-        for item in menu.items.compactMap({$0.submenu}).flatMap({$0.items}) where ["focusEditor","focusNavigation","saveAll","closeAll"].contains(item.representedObject as? String ?? "") {
+        for item in menu.items.compactMap({$0.submenu}).flatMap({$0.items}) where ["focusEditor","focusNavigation","saveAll","closeAll","openWindow"].contains(item.representedObject as? String ?? "") {
             item.keyEquivalentModifierMask = [.command,.option]
         }
         for (title, action, key) in [("复制为 Markdown","copyMarkdown",""),("粘贴为纯文本","pastePlain","V")] {
@@ -308,7 +321,9 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
     func document(_ url: URL) throws -> [String: String] {
         try owner.checkTarget(url,except:self)
         if current != nil { owner.rememberPosition(snapshot()) }
-        let text = try store.open(url)
+        return try opened(url,text:store.open(url))
+    }
+    private func opened(_ url: URL, text: String) -> [String:String] {
         position = nil
         images.setDocument(url); updateWatches(); remember(url)
         dirty = false; window.isDocumentEdited = false; window.title = url.lastPathComponent
@@ -363,6 +378,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
     func show(_ error: Error) { let alert = NSAlert(error:error); alert.runModal() }
     func windowShouldClose(_ sender: NSWindow) -> Bool { owner.closeWindow(self); return false }
     func windowWillClose(_ notification: Notification) {
+        quickOpen?.cancel(); quickOpen = nil
         web.configuration.userContentController.removeScriptMessageHandler(forName:"desktop")
         watcher.onChange = nil; watcher.watch([])
         web.navigationDelegate = nil; window.contentView = nil
@@ -610,6 +626,8 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                         do { web.evaluateJavaScript("window.__nativeDocument(\(json(try document(url))))") }
                         catch { window.title = store.displayName; reply(id,["warning":"文档无法打开：" + error.localizedDescription]); return }
                     }
+                } else if !dirty, let current {
+                    web.evaluateJavaScript("window.__nativeDocument(\(json(opened(current,text:store.savedText))))")
                 } else if !dirty && (!shouldRecover || session.frame != nil) {
                     web.evaluateJavaScript("window.__nativeDocument(\(json(payload("")))); window.__nativeAction('focusEditor')")
                 }
@@ -657,10 +675,31 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 reply(id)
             case "new":
                 guard mayDiscard() else { reply(id); return }; owner.rememberPosition(snapshot()); try store.new(); position = nil; UserDefaults.standard.removeObject(forKey:"lastDocumentPath"); recentWarning = nil; images.setDocument(nil); updateWatches(); dirty = false; window.isDocumentEdited = false; window.title = "未命名.md"; reply(id,payload(""))
+            case "quickStart":
+                guard owner.canNavigate(from:self) else { throw ImageAssets.failure("请先返回当前文稿。") }
+                quickOpen?.cancel()
+                let picker = QuickOpen(root:quickRoot)
+                quickOpen = picker
+                reply(id,picker.initial(owner.editors,recent:recent.urls,current:self))
+            case "quickFiles":
+                guard let picker = quickOpen else { reply(id); return }
+                Task { @MainActor [weak self] in
+                    guard self?.quickOpen === picker else { self?.reply(id); return }
+                    do {
+                        let data = try await picker.results()
+                        self?.reply(id,self?.quickOpen === picker ? data : NSNull())
+                    } catch { self?.reply(id,error:error.localizedDescription) }
+                }
+            case "quickCancel":
+                quickOpen?.cancel(); quickOpen = nil; reply(id)
+            case "quickSelect":
+                guard let picker = quickOpen, let key = args.first as? String else { throw ImageAssets.failure("请重新快速打开。") }
+                try picker.select(key,from:self)
+                quickOpen = nil; picker.cancel(); reply(id,true)
             case "openRecent":
                 guard let path = args.first as? String, recent.contains(path) else { reply(id,error:"该文档已不在最近记录中。"); return }
                 let url = URL(fileURLWithPath:path)
-                if let other = owner.occupant(url,except:self) { other.activate(); reply(id); return }
+                if let other = owner.occupant(url,except:nil) { other.activate(); reply(id); return }
                 guard mayDiscard() else { reply(id); return }
                 reply(id,try document(url))
             case "open", "openSearch":
@@ -668,9 +707,20 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 if let file = args.first as? String { url = try workspace.document(file) }
                 else { let panel = NSOpenPanel(); panel.allowedFileTypes = ["md","markdown","txt"]; panel.allowsMultipleSelection = false; if panel.runModal() == .OK { url = panel.url } }
                 if let url {
-                    if let other = owner.occupant(url,except:self) {
+                    if let other = owner.occupant(url,except:nil) {
                         other.activate()
-                        if method == "openSearch" { reply(id,error:"文档已在另一窗口打开，请在该窗口定位。") } else { reply(id) }
+                        if method == "openSearch", args.count == 2, var row = args[1] as? [String:Any] {
+                            guard let path = other.current?.path, other.ready, !other.starting else {
+                                throw ImageAssets.failure("请等待目标文稿载入后重新搜索。")
+                            }
+                            row["path"] = path
+                            row["token"] = other.images.token
+                            row["unchanged"] = other.store.externalState() == "unchanged" &&
+                                row["fingerprint"] as? String == WorkspaceSearch.fingerprint(other.store.savedText)
+                            if other === self { reply(id,["existing":row]); return }
+                            other.web.evaluateJavaScript("window.__nativeAction('locateSearch',\(json(row)))")
+                        }
+                        reply(id)
                         return
                     }
                     guard mayDiscard() else { reply(id); return }

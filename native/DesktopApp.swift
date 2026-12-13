@@ -28,7 +28,7 @@ struct EditorPosition: Codable {
     }
 }
 
-final class DesktopApp: NSObject, NSApplicationDelegate {
+final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let recent = RecentDocuments()
     var chosenPandoc: URL?
     let recentMenu = NSMenu(title:"最近打开")
@@ -218,15 +218,45 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
         create(tabAfter:active)
     }
 
+    func canNavigate(from source: EditorWindow) -> Bool {
+        !deciding && source === active && source.ready && !source.starting
+    }
+
+    func openQuick(_ url: URL, from source: EditorWindow) throws {
+        if let existing = occupant(url,except:nil) { existing.activate(); return }
+        var session = WindowSession()
+        if let root = source.workspace.root, url.standardizedFileURL.pathComponents.starts(with:root.pathComponents) {
+            session.workspace = root.path; session.expanded = source.session.expanded
+        }
+        let editor = EditorWindow(owner:self,session:session,recover:false)
+        // Decode and establish the exact baseline before presenting a new tab.
+        _ = try editor.store.open(url)
+        editors.append(editor)
+        editor.present(tabAfter:source)
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.representedObject as? String == "fileInfo" { return active?.current != nil }
+        return true
+    }
+
     @objc func menuAction(_ item: NSMenuItem) {
         guard !deciding else { return }
         switch item.representedObject as? String {
         case "quit": NSApp.terminate(nil)
         case "about": NSApp.orderFrontStandardAboutPanel(options:[.applicationIcon:NSApp.applicationIconImage as Any])
         case "recoverReplacement": recoverBatch(onLaunch:false)
-        case "showInFinder":
+        case "showInFinder", "fileInfo":
             guard let url = active?.current, FileManager.default.fileExists(atPath:url.path) else {
                 active?.show(ImageAssets.failure("当前文档没有可显示的磁盘文件。")); return
+            }
+            if item.representedObject as? String == "fileInfo" {
+                let board = NSPasteboard.withUniqueName()
+                defer { board.releaseGlobally() }
+                if !board.writeObjects([url as NSURL]) || !NSPerformService("Finder/Show Info",board) {
+                    active?.show(ImageAssets.failure("无法打开访达简介，请在访达中显示文件后按 ⌘I。"))
+                }
+                return
             }
             NSWorkspace.shared.activateFileViewerSelecting([url])
         case "reopenClosed":

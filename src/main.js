@@ -22,6 +22,7 @@ import { parserCtx, serializerCtx, editorViewCtx, editorViewOptionsCtx, remarkCt
 import { sourceLineRange } from './source-scroll.js';
 import { sourceHeadings, revealSourceHeading } from './outline.js';
 import { createFileTree } from './file-tree.js';
+import { createQuickOpen } from './quick-open.js';
 import { createWorkspaceSearch } from './workspace-search.js';
 import { imageURL, imageMarkdown } from './images.js';
 import { moveReferenceOffsets, planMoveReferences } from './move-references.js';
@@ -46,6 +47,7 @@ import './style.css';
 (async () => {
 const $ = id => document.getElementById(id);
 const api = window.desktop;
+const showQuickOpen = createQuickOpen($('quick-open'), api);
 const fileTree = createFileTree($('files'), { list: path => api.listFolder(path), saveExpanded: (root, paths) => api.saveWorkspaceExpansion(root, paths), open: path => action('open', path), report: text => { $('status').textContent = text; } });
 const workspaceSearch = createWorkspaceSearch({ panel: $('workspace-search'), query: $('workspace-query'), matchCase: $('workspace-case'), wholeWord: $('workspace-whole'), regex: $('workspace-regex'), replacement: $('workspace-replacement'), run: $('workspace-run'), close: $('workspace-close'), summary: $('workspace-summary'), results: $('workspace-results') }, { search: (query, matchCase, wholeWord, regex) => api.searchWorkspace(query, matchCase, wholeWord, regex), open: row => action('openSearch', row) });
 const protection = document.createElement('div');
@@ -471,6 +473,7 @@ function blockDialog(kind) {
   dialog.showModal();
 }
 async function action(kind, file) {
+  if ($('quick-open')?.open || globalThis.document?.body?.inert) return;
   if ($('theme-editor')?.hidden === false || $('new-table')?.open || $('edit-code-block')?.open || $('reference-dialog')?.open || $('inline-dialog')?.open) return;
   if ($('preferences').open && !['preferences', 'closePreferences', 'resetPreferences'].includes(kind)) return;
   if (importing) { $('status').textContent = '图片正在导入，请稍后再操作'; return; }
@@ -478,6 +481,8 @@ async function action(kind, file) {
   if (composing && (kind.startsWith('palette-') || kind.startsWith('zoom') || ['theme','themeSystem','focus','importTheme','exportTheme'].includes(kind) || kind.startsWith('extension') || kind.startsWith('format') || ['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','attachmentFolder','documentHistory','replaceWorkspace','imageSize','copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'duplicate', 'importDocument', 'html', 'htmlPlain', 'odt', 'rtf', 'epub', 'png', 'docx', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
     $('status').textContent = '请先完成当前输入法候选字，再执行操作'; return;
   }
+  if ((kind === 'quickOpen' || kind === 'locateSearch') && (loading || composing)) return;
+  if (kind === 'quickOpen') { void showQuickOpen(); return; }
   busy = true;
   try {
     if (kind === 'focusEditor' || kind === 'focusNavigation') {
@@ -691,16 +696,27 @@ async function action(kind, file) {
     else if (kind === 'new') await load(await api.new());
     else if (kind === 'open') await load(await api.open(file));
     else if (kind === 'openRecent') await load(await api.openRecent(file));
-    else if (kind === 'openSearch') {
-      const doc = await api.openSearch(file.path);
-      if (!doc) return;
-      await load(doc);
-      if (doc.searchFingerprint !== file.fingerprint) { $('status').textContent = '文件内容已变化，已打开当前版本，请重新搜索后定位'; return; }
-      sourceMode = true; $('source').value = raw; showMode();
+    else if (kind === 'openSearch' || kind === 'locateSearch') {
+      let warning, existing = kind === 'locateSearch' ? file : null;
+      if (kind === 'openSearch') {
+        const doc = await api.openSearch(file.path, file);
+        if (!doc) return;
+        existing = doc.existing;
+        if (!existing) {
+          await load(doc);
+          if (doc.searchFingerprint !== file.fingerprint) { $('status').textContent = '文件内容已变化，已打开当前版本，请重新搜索后定位'; return; }
+          warning = doc.recentWarning;
+        }
+      }
+      if (existing && (!existing.unchanged || existing.token !== imageToken || existing.path !== currentPath || raw !== saved)) {
+        $('status').textContent = '文稿有改动，已保留编辑位置，请核对后重新搜索';
+        return;
+      }
+      if (!sourceMode) { sourceMode = true; $('source').value = raw; showMode(); }
       $('source').focus(); $('source').setSelectionRange(file.from, file.to);
       const lineHeight = parseFloat(getComputedStyle($('source')).lineHeight);
       $('source').scrollTop = Math.max(0, (file.line - 3) * lineHeight);
-      $('status').textContent = `已定位到源码第 ${file.line} 行` + (doc.recentWarning ? '；' + doc.recentWarning : '');
+      $('status').textContent = `已定位到源码第 ${file.line} 行` + (warning ? '；' + warning : '');
     }
     else if (kind === 'reload') await load(await api.reload(currentPath));
     else if (kind === 'rename') {
@@ -922,6 +938,7 @@ $('findbar').onkeydown = event => {
 };
 let resumeFocus, frozenText;
 window.__nativeCloseState = () => {
+  if ($('quick-open').open) $('quick-open').close();
   if (busy || loading || composing || importing || document.body.inert || $('preferences').open || $('inline-dialog').open || $('reference-dialog').open || $('new-table').open || $('edit-code-block').open) return null;
   const position = capturePosition(sourceMode,$('source'),editorView(),document.querySelector('main'));
   const dirty = raw !== saved;
