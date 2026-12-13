@@ -98,8 +98,7 @@ final class DocumentStore {
         guard let bytes = try? Data(contentsOf:current) else { return "unreadable" }
         return bytes == baseline ? "unchanged" : "modified"
     }
-    func rename(_ name: String) throws -> URL {
-        historyWarning = nil
+    func renameDestination(_ name: String) throws -> URL {
         guard let current, baseline != nil else { throw Self.fileError("请先保存文档。") }
         guard !name.isEmpty, name != ".", name != "..", !name.hasPrefix("."),
               !name.contains("/"), !name.contains("\\"), !name.contains(":"),
@@ -110,11 +109,25 @@ final class DocumentStore {
         }
         guard externalState() == "unchanged" else { throw Self.fileError("原文件已在外部修改或删除，请先处理磁盘变化。") }
         if name == current.lastPathComponent { return current }
-        let target = current.deletingLastPathComponent().appendingPathComponent(name)
+        let target = current.deletingLastPathComponent().standardizedFileURL.appendingPathComponent(name)
         guard !FileManager.default.fileExists(atPath:target.path) else { throw Self.fileError("同名文件已存在，未覆盖；仅更改大小写时请先使用中间名称。") }
-        try FileManager.default.moveItem(at:current,to:target)
+        return target
+    }
+    func rename(_ name: String) throws -> URL {
+        historyWarning = nil
+        let target = try renameDestination(name)
+        guard let current, current != target else { return target }
+        var info = stat()
+        guard lstat(current.path,&info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+            throw Self.fileError("原文档不是普通文件，未改名。")
+        }
+        // Alias normalization can change after the original directory entry disappears.
+        let historySource = current.standardizedFileURL
+        guard renameatx_np(AT_FDCWD,current.path,AT_FDCWD,target.path,UInt32(RENAME_EXCL)) == 0 else {
+            throw Self.fileError("重命名失败，目标已存在或目录不可写，未覆盖：" + target.path)
+        }
         self.current = target
-        do { try copyHistory(from:current,to:target) }
+        do { try copyHistory(from:historySource,to:target) }
         catch { historyWarning = "文件已重命名，但历史关联复制未完成；旧历史已保留：" + error.localizedDescription }
         return target
     }

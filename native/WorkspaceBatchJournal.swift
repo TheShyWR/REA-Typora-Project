@@ -164,6 +164,12 @@ struct WorkspaceBatchJournal {
         // An interrupted cleanup leaves only Staging, which cannot trigger rollback.
         try? fm.removeItem(at:staging)
     }
+    private func verify(_ entry: WorkspaceReplacement.Entry) throws {
+        if let expected = entry.identity, try identity(entry.url) != expected {
+            throw ImageAssets.failure("预览后文件已被替换")
+        }
+        guard try read(entry.url) == entry.before else { throw ImageAssets.failure("预览后文件已变化") }
+    }
     func apply(_ plan: WorkspaceReplacement, checkTarget: (URL) throws -> Void) throws -> [String] {
         if plan.entries.isEmpty { return [] }
         return try locked {
@@ -176,9 +182,8 @@ struct WorkspaceBatchJournal {
             do {
                 for (i, entry) in plan.entries.enumerated() {
                     try checkTarget(entry.url)
-                    do {
-                        guard try read(entry.url) == entry.before else { throw ImageAssets.failure("预览后文件已变化") }
-                    } catch { throw ImageAssets.failure(entry.url.path + "：" + error.localizedDescription) }
+                    do { try verify(entry) }
+                    catch { throw ImageAssets.failure(entry.url.path + "：" + error.localizedDescription) }
                     let output = try DocumentStore.saveBytes(entry.after,baseline:entry.before)
                     outputSize += output.count
                     guard output.count <= 2*1024*1024, outputSize <= 20*1024*1024 else { throw ImageAssets.failure("编码后的替换结果超出容量限制：" + entry.url.path) }
@@ -198,7 +203,7 @@ struct WorkspaceBatchJournal {
             var completed = [String]()
             do {
                 for (i, entry) in plan.entries.enumerated() {
-                    guard try read(entry.url) == entry.before else { throw ImageAssets.failure("文件已变化") }
+                    try verify(entry)
                     try store.recordVersion(entry.before,for:entry.url)
                     let scratch = try replacementDirectory(for:entry.url)
                     defer { _ = rmdir(scratch.path) }
@@ -213,7 +218,7 @@ struct WorkspaceBatchJournal {
                             record = armed
                         },verifyTarget:{
                             try checkTarget(entry.url)
-                            guard try read(entry.url) == entry.before else { throw ImageAssets.failure("写入前文件已变化") }
+                            try verify(entry)
                         })
                     } catch {
                         // rename is the last throwing operation in publish. A returned

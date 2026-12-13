@@ -73,7 +73,8 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         fontFamilies: () => invoke('fontFamilies'), exportImage: (src, token) => invoke('exportImage',src,token),
         png: bounds => invoke('png',bounds), exportFile: (format, html) => invoke('exportFile',format,html), preferences: () => invoke('preferences'), savePreferences: patch => invoke('savePreferences',patch),
         importTheme: () => invoke('importTheme'), exportTheme: css => invoke('exportTheme',css),
-        goToLine: count => invoke('goToLine',count), fileState: () => invoke('fileState'), reload: path => invoke('reload', path), rename: () => invoke('rename'),
+        goToLine: count => invoke('goToLine',count), fileState: () => invoke('fileState'), reload: path => invoke('reload', path),
+        rename: (path, token, text) => relocate('rename',path,token,text),
         onFilesChanged: callback => window.__nativeFilesChanged = callback,
         viewPosition: (path, token, position) => invoke('viewPosition',path,token,position),
         dirty: (value, text, token) => invoke('dirty',value,text,token || null), pdfPaper: () => invoke('pdfPaper'), pdf: plan => invoke('pdf',plan), print: () => invoke('print'),
@@ -478,20 +479,76 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         report.addButton(withTitle:"关闭"); report.runModal()
     }
 
-    func confirmMoveRepairs(_ repairs: WorkspaceMoveReferences, source: URL, target: URL) -> Bool {
-        guard !repairs.changedPaths.isEmpty || !repairs.warnings.isEmpty else { return true }
+    func confirmMoveRepairs(_ repairs: WorkspaceMoveReferences, source: URL, target: URL, rename: Bool = false) -> Bool {
+        guard rename || !repairs.changedPaths.isEmpty || !repairs.warnings.isEmpty else { return true }
         let panel = NSAlert()
-        panel.messageText = "移动并更新工作空间引用？"
+        panel.messageText = rename ? "重命名并更新工作空间引用？" : "移动并更新工作空间引用？"
         panel.informativeText = source.path + "\n→ " + target.path +
-            "\n将修改 \(repairs.changedPaths.count) 份文档中的 \(repairs.count) 处地址。改写前会备份原文。若后续引用修复失败，已移动的项目仍在新位置。"
+            "\n将修改 \(repairs.changedPaths.count) 份文档中的 \(repairs.count) 处地址。改写前会备份原文。若后续引用修复失败，项目仍在新位置。"
+        if rename && repairs.expectedBytes(at:target) != nil {
+            panel.informativeText += "\n当前文稿含自链接。更新后会重新载入正文，改写前的版本保留在文档历史。"
+        }
         let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:520,height:165))
         scroll.hasVerticalScroller = true
         let text = NSTextView(frame:scroll.bounds)
         text.isEditable = false; text.textContainer?.widthTracksTextView = true
-        text.string = (repairs.changedPaths + repairs.warnings).joined(separator:"\n")
+        let lines = (rename ? repairs.preview : repairs.changedPaths) + repairs.warnings
+        text.string = lines.isEmpty ? "没有需要更新的工作空间引用。" : lines.joined(separator:"\n")
         scroll.documentView = text; panel.accessoryView = scroll
-        panel.addButton(withTitle:"取消"); panel.addButton(withTitle:"移动并更新")
+        panel.addButton(withTitle:"取消"); panel.addButton(withTitle:rename ? "重命名并更新" : "移动并更新")
         return panel.runModal() == .alertSecondButtonReturn
+    }
+
+    @MainActor private func renameDocument() async throws -> [String:String]? {
+        let request = try DocumentRename(store)
+        let root = workspace.root, token = images.token
+        let inWorkspace = root.map { request.source.pathComponents.starts(with:$0.pathComponents) } ?? false
+        let panel = NSAlert(); panel.messageText = "重命名当前文件"
+        panel.informativeText = "保留 .md、.markdown 或 .txt 扩展名。附件目录保持不变。" +
+            (inWorkspace ? "可预览工作空间内的相对链接和当前文稿的自链接。" : "当前文稿不在已选工作空间内，仅修改文件名。")
+        let input = NSTextField(string:request.original.lastPathComponent)
+        input.frame = NSRect(x:0,y:0,width:340,height:24)
+        panel.accessoryView = input; panel.window.initialFirstResponder = input
+        panel.addButton(withTitle:inWorkspace ? "预览引用…" : "重命名")
+        panel.addButton(withTitle:"取消")
+        if inWorkspace { panel.addButton(withTitle:"仅重命名") }
+        let choice = panel.runModal()
+        guard choice == .alertFirstButtonReturn || (inWorkspace && choice == .alertThirdButtonReturn) else { return nil }
+        let name = input.stringValue
+        let target = try request.destination(name,store:store)
+        guard target.path != request.source.path else { return nil }
+        try owner.checkTarget(target,except:self)
+        func validate() throws {
+            guard ready, !starting, !dirty, images.token == token, workspace.root == root else {
+                throw ImageAssets.failure("文稿或工作空间已变化，请重新操作。")
+            }
+        }
+        var repairs: WorkspaceMoveReferences?
+        if inWorkspace, let root, choice == .alertFirstButtonReturn {
+            let plan = try await prepareWorkspaceMoveReferences(root:root,source:request.source,target:target,directory:false)
+            try validate()
+            guard confirmMoveRepairs(plan,source:request.source,target:target,rename:true) else { return nil }
+            repairs = plan
+        }
+        try validate()
+        let result = try request.commit(name,store:store,repairs:repairs) { url in
+            if owner.occupant(url,except:self) != nil {
+                throw ImageAssets.failure("请先关闭占用该文档的标签页或窗口：" + url.path)
+            }
+        }
+        remember(result.url,replacing:request.source)
+        images.setDocument(result.url); updateWatches(force:true); window.title = result.url.lastPathComponent
+        var status = "文件已重命名，附件保留原位"
+        if let report = result.report {
+            status = "文件已重命名，引用更新未完成，请核对恢复记录"
+            showMoveReport("文件已重命名，引用需核对",report)
+        } else if let repairs {
+            status += "，已更新 \(repairs.changedPaths.count) 份文档中的 \(repairs.count) 处引用"
+            if !repairs.warnings.isEmpty { status += "，另有 \(repairs.warnings.count) 项需手动核对" }
+        }
+        if let warning = store.historyWarning { status += "；" + warning }
+        var doc = payload(store.savedText); doc["operationStatus"] = status
+        return doc
     }
 
     @MainActor private func relocateFolder(from source: URL, to chosenTarget: URL, root: URL) async throws -> [String:String]? {
@@ -966,21 +1023,15 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 guard mayDiscard() else { reply(id); return }
                 reply(id,try document(current))
             case "rename":
-                guard let current else { reply(id,error:"请先保存文档。"); return }
-                guard !dirty else { reply(id,error:"请先保存修改，再重命名。"); return }
-                let panel = NSAlert(); panel.messageText = "重命名当前文件"
-                panel.informativeText = "仅修改文件名，保留扩展名。现有图片附件路径保持不变。"
-                let input = NSTextField(string:current.lastPathComponent); input.frame = NSRect(x:0,y:0,width:320,height:24)
-                panel.accessoryView = input; panel.addButton(withTitle:"重命名"); panel.addButton(withTitle:"取消")
-                panel.window.initialFirstResponder = input
-                guard panel.runModal() == .alertFirstButtonReturn else { reply(id); return }
-                try owner.checkTarget(current.deletingLastPathComponent().appendingPathComponent(input.stringValue),except:self)
-                let renamed = try store.rename(input.stringValue)
-                remember(renamed,replacing:current)
-                images.setDocument(renamed); updateWatches(force:true); window.title = renamed.lastPathComponent
-                var result = payload(store.savedText)
-                if let warning = store.historyWarning { result["recentWarning"] = [result["recentWarning"],warning].compactMap { $0 }.joined(separator:"；") }
-                reply(id,result)
+                guard args.count == 3, !dirty, let current, args[0] as? String == current.path,
+                      args[1] as? String == images.token, let text = args[2] as? String,
+                      text.utf8.elementsEqual(store.savedText.utf8) else {
+                    throw ImageAssets.failure("请先保存当前文稿，再重命名。")
+                }
+                Task { @MainActor in
+                    do { self.reply(id,try await self.renameDocument() as Any? ?? NSNull()) }
+                    catch { self.reply(id,error:error.localizedDescription) }
+                }
             case "fontFamilies": reply(id,NSFontManager.shared.availableFontFamilies.sorted())
             case "importDocument":
                 let panel = NSOpenPanel(); panel.allowedContentTypes = DocumentExport.importTypes.compactMap { UTType(filenameExtension:$0) }

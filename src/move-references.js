@@ -64,14 +64,15 @@ function sourceParts(raw, href) {
   return { segments, suffix };
 }
 
+const encodeName = name => encodeURIComponent(name).replace(/[!'()*]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase());
+
 function rewrittenPath(newDir, target, parts, spelling) {
   const base = newDir.split('/').filter(Boolean), end = target.split('/').filter(Boolean);
   let shared = 0;
   while (shared < base.length && base[shared] === end[shared]) shared++;
   const names = end.slice(shared);
   const original = new Map(parts.segments.map((name, i) => [name, spelling.segments[i]]));
-  const encoded = names.map(name => original.get(name) ??
-    encodeURIComponent(name).replace(/[!'()*]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase()));
+  const encoded = names.map(name => original.get(name) ?? encodeName(name));
   // Reuse original spellings from the filename backwards. New directory names
   // originate on disk, so encode their literal percent signs exactly once.
   let old = parts.segments.length - 1;
@@ -154,7 +155,14 @@ export function planMoveReferences(text, parse, { oldDocPath, newDocPath, movedF
           if (rooted) throw Error('此文档配置了 typora-root-url，无法推断相对路径');
           if (!span) throw Error('解析器未提供目标地址的源码位置');
           const raw = source.slice(...span);
-          const value = rewrittenPath(newDir, newTarget, parts, sourceParts(raw, href));
+          const spelling = sourceParts(raw, href);
+          let value;
+          if (!directory && oldDir === newDir && parent(from) === parent(to)) {
+            // Only the basename changes. Keep the original directory tokens, even escaped separators.
+            if (parts.segments.at(-1) !== from.slice(from.lastIndexOf('/') + 1)) throw Error('无法确认链接末段是原文件名');
+            const prefix = raw.slice(0, raw.length - spelling.suffix.length - spelling.segments.at(-1).length);
+            value = prefix + encodeName(to.slice(to.lastIndexOf('/') + 1)) + spelling.suffix;
+          } else value = rewrittenPath(newDir, newTarget, parts, spelling);
           rewritten = decodeString(value);
           edits.push({ start: span[0], end: span[1], value });
         }

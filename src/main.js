@@ -721,12 +721,18 @@ async function action(kind, file) {
     else if (kind === 'reload') await load(await api.reload(currentPath));
     else if (kind === 'rename') {
       if (!currentPath || raw !== saved) { $('status').textContent = '请先保存文档和修改，再重命名'; return; }
-      const result = await api.rename();
+      const result = await api.rename(currentPath, imageToken, raw);
       if (result) {
-        documentRevision++; currentPath = result.path; name = result.name; imageToken = result.imageToken;
-        fileTree.setActive(currentPath); $('external-change').hidden = true;
-        document.querySelectorAll('#editor img[data-rea-src]').forEach(img => { img.src = imageURL(img.dataset.reaSrc, imageToken); });
-        refresh(); await fileTree.refresh(true); $('status').textContent = '文件已重命名，现有图片链接保持不变' + (result.recentWarning ? '；' + result.recentWarning : '');
+        if (result.text !== raw) await load(result);
+        else {
+          documentRevision++; currentPath = result.path; name = result.name; imageToken = result.imageToken;
+          fileTree.setActive(currentPath);
+          document.querySelectorAll('#editor img[data-rea-src]').forEach(img => { img.src = imageURL(img.dataset.reaSrc, imageToken); });
+          refresh();
+        }
+        pendingFilesChange = true;
+        await fileTree.refresh(true);
+        $('status').textContent = result.operationStatus + (result.recentWarning ? '；' + result.recentWarning : '');
       }
     }
     else if (kind === 'importDocument') {

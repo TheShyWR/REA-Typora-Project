@@ -1,7 +1,10 @@
 import Foundation
 
 struct WorkspaceReplacement {
-    struct Entry { let url: URL; let before: Data; let after: String; let count: Int; let example:String }
+    struct Entry {
+        let url: URL; let before: Data; let after: String; let count: Int; let example:String
+        var identity: WorkspaceBatchJournal.Identity? = nil
+    }
     let root: URL
     let entries: [Entry]
     var count: Int { entries.reduce(0) { $0 + $1.count } }
