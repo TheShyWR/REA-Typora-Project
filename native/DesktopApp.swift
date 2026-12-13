@@ -9,6 +9,9 @@ struct WindowSession: Codable {
     var expanded: [String] = []
     var position: EditorPosition?
     var digest: String?
+    var tabGroup: Int?
+    var selected: Bool?
+    var fullScreen: Bool?
 }
 
 struct EditorPosition: Codable {
@@ -32,13 +35,18 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
     private(set) var editors: [EditorWindow] = []
     private var launchURLs: [URL] = []
     private var remaining: [WindowSession] = []
+    private var restoreFullScreen: [EditorWindow] = []
+    private weak var restoreFront: EditorWindow?
     private var launched = false
     private var deciding = false
     private var terminating = false
     private var closedFiles: [URL] = []
     private let sessionKey = "desktopWindows.v1"
     private var active: EditorWindow? {
-        editors.first { $0.window == NSApp.mainWindow } ?? editors.last
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
+        if let selected = window.tabGroup?.selectedWindow,
+           let editor = editors.first(where:{ $0.window === selected }) { return editor }
+        return editors.first { $0.window === window }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -51,8 +59,9 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
             sessions = [WindowSession(path:defaults.string(forKey:"lastDocumentPath"),workspace:defaults.string(forKey:"lastWorkspacePath"),expanded:defaults.dictionary(forKey:"workspaceExpansion")?["paths"] as? [String] ?? [])]
         }
         if !launchURLs.isEmpty {
-            var first = sessions.last ?? WindowSession()
+            var first = sessions.last(where:{ $0.selected == true }) ?? sessions.last ?? WindowSession()
             first.path = nil; first.position = nil
+            first.tabGroup = nil; first.selected = nil; first.fullScreen = nil
             create(session:first,url:launchURLs.removeFirst(),recover:true)
         } else {
             remaining = Array(sessions.dropFirst())
@@ -62,21 +71,49 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
     }
 
     func finishStartup() {
+        var restored = Array(editors.prefix(1))
         for session in remaining {
             if let path = session.path, occupant(URL(fileURLWithPath:path),except:nil) != nil { continue }
-            create(session:session,recover:false)
+            let previous = session.tabGroup.flatMap { id in restored.last { $0.session.tabGroup == id } }
+            restored.append(create(session:session,tabAfter:previous))
         }
         remaining.removeAll()
+        if let recovered = restored.first(where:{ $0.dirty }) {
+            recovered.activate()
+        } else {
+            for editor in restored where editor.session.selected == true {
+                editor.activate()
+                if editor.session.fullScreen == true { restoreFullScreen.append(editor) }
+            }
+            if !restoreFullScreen.isEmpty {
+                restoreFront = active
+                restoreNextFullScreen()
+            }
+        }
         for url in launchURLs { open(url) }
         launchURLs.removeAll()
     }
 
-    func create(session: WindowSession = WindowSession(), url: URL? = nil, recover: Bool = false) {
+    func restoreNextFullScreen() {
+        while !restoreFullScreen.isEmpty {
+            let editor = restoreFullScreen.removeFirst()
+            guard editors.contains(editor), !editor.window.styleMask.contains(.fullScreen) else { continue }
+            editor.activate()
+            editor.window.toggleFullScreen(nil)
+            return
+        }
+        if let front = restoreFront, editors.contains(front) { front.activate() }
+        restoreFront = nil
+    }
+
+    @discardableResult
+    func create(session: WindowSession = WindowSession(), url: URL? = nil, recover: Bool = false, tabAfter: EditorWindow? = nil) -> EditorWindow {
         let editor = EditorWindow(owner:self,session:session,recover:recover)
         editor.pending = url ?? session.path.map { URL(fileURLWithPath:$0) }
         editors.append(editor)
-        editor.present()
         if editors.count == 1 { editor.setupMenu() }
+        editor.present(tabAfter:tabAfter)
+        return editor
     }
 
     func recover(_ draft: RecoveryDraft, from file: URL) throws {
@@ -105,9 +142,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
         editors.append(editor); editor.present()
     }
 
-    func open(_ url: URL) {
-        if let existing = occupant(url, except:nil) { existing.window.makeKeyAndOrderFront(nil); return }
-        create(url:url)
+    @discardableResult
+    func open(_ url: URL, tabAfter: EditorWindow? = nil) -> EditorWindow? {
+        if let existing = occupant(url, except:nil) { existing.activate(); return nil }
+        return create(url:url,tabAfter:tabAfter)
     }
 
     func occupant(_ url: URL, except caller: EditorWindow?) -> EditorWindow? {
@@ -133,7 +171,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
     func application(_ app: NSApplication, openFiles filenames: [String]) {
         guard !deciding else { app.reply(toOpenOrPrint:.cancel); return }
         let urls = filenames.map { URL(fileURLWithPath:$0) }
-        if launched { urls.forEach(open) } else { launchURLs.append(contentsOf:urls) }
+        if launched { urls.forEach { open($0) } } else { launchURLs.append(contentsOf:urls) }
         app.reply(toOpenOrPrint:.success)
     }
 
@@ -175,9 +213,16 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
         } catch { batchReport("批量恢复未完成",error.localizedDescription) }
     }
 
+    @objc func newWindowForTab(_ sender: Any?) {
+        guard !deciding, let active else { return }
+        create(tabAfter:active)
+    }
+
     @objc func menuAction(_ item: NSMenuItem) {
         guard !deciding else { return }
         switch item.representedObject as? String {
+        case "quit": NSApp.terminate(nil)
+        case "about": NSApp.orderFrontStandardAboutPanel(options:[.applicationIcon:NSApp.applicationIconImage as Any])
         case "recoverReplacement": recoverBatch(onLaunch:false)
         case "showInFinder":
             guard let url = active?.current, FileManager.default.fileExists(atPath:url.path) else {
@@ -187,14 +232,24 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
         case "reopenClosed":
             guard let url = closedFiles.popLast() else { active?.show(ImageAssets.failure("本次运行没有可重新打开的文件。")); return }
             guard FileManager.default.fileExists(atPath:url.path) else { active?.show(ImageAssets.failure("原文件已移动或删除：" + url.path)); return }
-            open(url)
+            open(url,tabAfter:active)
         case "close": NSApp.keyWindow?.performClose(nil)
+        case "closeGroup":
+            if let active { handleWindows(closing:true,targets:tabs(of:active)) }
         case "closeAll": handleWindows(closing:true)
         case "saveAll": handleWindows(closing:false)
         case "newWindow": create()
-        case "openWindow":
+        case "openWindow", "openTab":
+            let asTabs = item.representedObject as? String == "openTab"
+            var previous = asTabs ? active : nil
+            guard !asTabs || previous != nil else { return }
             let panel = NSOpenPanel(); panel.allowedContentTypes = ["md","markdown","txt"].compactMap { UTType(filenameExtension:$0) }; panel.allowsMultipleSelection = true
-            if panel.runModal() == .OK { panel.urls.forEach(open) }
+            if panel.runModal() == .OK {
+                previous?.activate()
+                for url in panel.urls {
+                    if let editor = open(url,tabAfter:previous), asTabs { previous = editor }
+                }
+            }
         default: active?.menuAction(item)
         }
     }
@@ -250,7 +305,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
             }
             for editor in list where editor.dirty {
                 target = editor.current?.path ?? editor.store.displayName
-                if closing || editor.current == nil { editor.window.makeKeyAndOrderFront(nil) }
+                if closing || editor.current == nil { editor.activate() }
                 if closing {
                     let alert = NSAlert(); alert.messageText = "关闭前保存修改？"; alert.informativeText = target
                     alert.addButton(withTitle:"保存"); alert.addButton(withTitle:"取消"); alert.addButton(withTitle:"放弃修改")
@@ -295,18 +350,18 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
     }
 
     func closeWindow(_ editor: EditorWindow) {
-        handleWindows(closing:true,single:editor)
+        handleWindows(closing:true,targets:[editor])
     }
 
-    private func handleWindows(closing: Bool, single: EditorWindow? = nil) {
-        let list = single.map { [$0] } ?? editors
+    private func handleWindows(closing: Bool, targets: [EditorWindow]? = nil) {
+        let list = targets ?? editors
         guard !deciding else { return }
         deciding = true
         Task { @MainActor in
             let confirmed = await processWindows(list,closing:closing)
             deciding = false
             if confirmed && closing {
-                if single == nil {
+                if targets == nil {
                     terminating = true
                     // An empty list would trigger migration of legacy workspace defaults.
                     persist([WindowSession()])
@@ -317,14 +372,44 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
         }
     }
 
+    func tabs(of editor: EditorWindow) -> [EditorWindow] {
+        guard let windows = editor.window.tabbedWindows else { return [editor] }
+        return windows.compactMap { window in editors.first { $0.window === window } }
+    }
+
+    // Capture visual order and selection before save prompts bring other tabs forward.
+    private func layout() -> [(tabs:[EditorWindow], selected:EditorWindow, frame:String, fullScreen:Bool)] {
+        let selected = editors.filter { ($0.window.tabGroup?.selectedWindow ?? $0.window) === $0.window }
+        let front = active
+        return (selected.filter { $0 !== front } + [front].compactMap { $0 }).map { editor in
+            let fullScreen = editor.window.styleMask.contains(.fullScreen)
+            let frame = fullScreen ? editor.normalFrame ?? editor.window.frame : editor.window.frame
+            return (tabs(of:editor),editor,NSStringFromRect(frame),fullScreen)
+        }
+    }
+
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
         if editors.isEmpty { return .terminateNow }
         guard !deciding else { return .terminateCancel }
         deciding = true
-        let list = editors.filter { $0 !== active } + [active].compactMap { $0 }
+        let groups = layout()
+        let front = active
+        let list = editors.filter { $0 !== front } + [front].compactMap { $0 }
         Task { @MainActor in
             let confirmed = await processWindows(list,closing:true)
-            if confirmed { persist(list.map { $0.snapshot() }); terminating = true }
+            if confirmed {
+                persist(groups.enumerated().flatMap { index, group in
+                    group.tabs.map { editor in
+                        var saved = editor.snapshot()
+                        saved.frame = group.frame
+                        saved.tabGroup = index
+                        saved.selected = editor === group.selected
+                        saved.fullScreen = group.fullScreen
+                        return saved
+                    }
+                })
+                terminating = true
+            }
             else { list.forEach { $0.resumeEditing() } }
             deciding = false; app.reply(toApplicationShouldTerminate:confirmed)
         }
@@ -336,6 +421,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
 extension EditorWindow {
     func snapshot() -> WindowSession {
         var saved = session
+        saved.tabGroup = nil; saved.selected = nil; saved.fullScreen = nil
         saved.path = current?.path ?? pending?.path
         saved.frame = NSStringFromRect(window.frame)
         saved.workspace = workspace.root?.path

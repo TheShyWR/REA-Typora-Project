@@ -11,6 +11,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         self.owner = owner; self.session = session; self.shouldRecover = recover
     }
     var window: NSWindow!
+    var normalFrame: NSRect?
     var web: WKWebView!
     let store = DocumentStore()
     let images = ImageAssets()
@@ -71,7 +72,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
       };
     })();
     """
-    func present() {
+    func present(tabAfter: EditorWindow? = nil) {
         images.attachmentFolder = UserDefaults.standard.string(forKey:"attachmentFolder")
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(self,forURLScheme:"rea-image")
@@ -80,10 +81,19 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 820), styleMask: [.titled,.closable,.miniaturizable,.resizable], backing: .buffered, defer: false)
-        window.title = "REA Markdown"; window.minSize = NSSize(width: 720, height: 500)
-        window.isReleasedWhenClosed = false; window.tabbingMode = .disallowed
+        window.title = pending?.lastPathComponent ?? store.displayName
+        window.minSize = NSSize(width: 720, height: 500)
+        window.isReleasedWhenClosed = false
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.tabbingIdentifier = "REAEditor"
+        // Standalone windows and restored groups must not auto-merge on first show.
+        if tabAfter == nil { window.tabbingMode = .disallowed }
         window.contentView = web; window.delegate = self; window.center()
-        if let frame = session.frame {
+        if let tabAfter, let group = tabAfter.window.tabGroup,
+           let index = group.windows.firstIndex(of:tabAfter.window) {
+            normalFrame = tabAfter.normalFrame
+            group.insertWindow(window,at:index+1)
+        } else if let frame = session.frame {
             let rect = NSRectFromString(frame)
             if rect.width >= 720, rect.height >= 500, let screen = NSScreen.screens.first(where:{ $0.visibleFrame.intersects(rect) }) {
                 window.setFrame(window.constrainFrameRect(rect,to:screen),display:false)
@@ -98,7 +108,23 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
             self.updateWatches(force:true)
             self.web.evaluateJavaScript("window.__nativeFilesChanged?.(\(self.json(["root":self.workspace.root?.path ?? "", "path":self.current?.path ?? ""])))")
         }
-        window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        activate()
+        window.tabbingMode = .automatic
+        NSApp.activate(ignoringOtherApps: true)
+    }
+    func activate() {
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        if let group = window.tabGroup, group.selectedWindow !== window { group.selectedWindow = window }
+        window.makeKeyAndOrderFront(nil)
+    }
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        for editor in owner.tabs(of:self) { editor.normalFrame = window.frame }
+    }
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        owner.restoreNextFullScreen()
+    }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        owner.restoreNextFullScreen()
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let allowed = Bundle.main.resourceURL!.appendingPathComponent("web").standardizedFileURL.path + "/"
@@ -142,7 +168,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         ])
         section("文件操作", [("恢复中断的批量替换…","recoverReplacement",""),("移动当前文档…","moveDocument",""),("当前文档移到废纸篓…","trashDocument",""),("移动工作空间子目录…","moveFolder",""),("重命名工作空间子目录…","renameFolder",""),("子目录移到废纸篓…","trashFolder",""),("附件目录设置…","attachmentFolder",""),("选中图片的显示宽度…","imageSize",""),("文档历史…","documentHistory","")])
         section("文件", [
-            ("新建","new","n"),("新建窗口","newWindow","N"),("在新窗口打开…","openWindow","O"),("打开…","open","o"),
+            ("新建","new","n"),("新建窗口","newWindow","N"),("在新标签页打开…","openTab",""),("在新窗口打开…","openWindow","O"),("打开…","open","o"),
             ("在访达中显示","showInFinder",""),("关闭","close","w"),("全部关闭","closeAll","w"),
             ("保存","save","s"),("另存为…","saveAs","S"),("复制","duplicate",""),("保存全部打开的文件…","saveAll","s"),
             ("重新载入","reload",""),("文档历史…","documentHistory",""),("重命名当前文件…","rename",""),("移动当前文档…","moveDocument",""),
@@ -154,7 +180,10 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
             ("导出 Word…","docx",""),("导出 PDF…","pdf",""),("打印…","print","p")
         ])
         let recentItem = NSMenuItem(title:"最近打开",action:nil,keyEquivalent:""); recentItem.submenu = recentMenu
-        menu.items.first(where:{ $0.submenu?.title == "文件" })?.submenu?.insertItem(recentItem,at:2)
+        if let file = menu.items.first(where:{ $0.submenu?.title == "文件" })?.submenu {
+            file.insertItem(withTitle:"新建标签页",action:#selector(DesktopApp.newWindowForTab(_:)),keyEquivalent:"t",at:1).target = owner
+            file.insertItem(recentItem,at:3)
+        }
         refreshRecentMenu()
         let edit = NSMenuItem(); let editMenu = NSMenu(title:"编辑"); edit.submenu = editMenu; menu.addItem(edit)
         for (title, selector, key) in [("撤销","undo:","z"),("重做","redo:","Z"),("剪切","cut:","x"),("复制","copy:","c"),("粘贴","paste:","v"),("全选","selectAll:","a")] {
@@ -190,10 +219,24 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 item.keyEquivalentModifierMask = [.command,.option]
             }
         }
+        if let view = menu.items.first(where:{ $0.submenu?.title == "视图" })?.submenu {
+            view.addItem(.separator())
+            view.addItem(withTitle:"显示标签页栏",action:#selector(NSWindow.toggleTabBar(_:)),keyEquivalent:"")
+            view.addItem(withTitle:"显示所有标签页",action:#selector(NSWindow.toggleTabOverview(_:)),keyEquivalent:"")
+            view.addItem(withTitle:"进入全屏幕",action:#selector(NSWindow.toggleFullScreen(_:)),keyEquivalent:"f").keyEquivalentModifierMask = [.command,.control]
+        }
         let windows = NSMenu(title:"窗口")
         let top = NSMenuItem(); top.submenu = windows; menu.addItem(top)
-        windows.addItem(withTitle:"关闭窗口",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"")
+        let closeGroup = windows.addItem(withTitle:"关闭窗口",action:#selector(menuAction(_:)),keyEquivalent:"W")
+        closeGroup.target = owner; closeGroup.representedObject = "closeGroup"
         windows.addItem(withTitle:"最小化",action:#selector(NSWindow.performMiniaturize(_:)),keyEquivalent:"m")
+        windows.addItem(withTitle:"缩放",action:#selector(NSWindow.performZoom(_:)),keyEquivalent:"")
+        windows.addItem(.separator())
+        windows.addItem(withTitle:"显示上一个标签页",action:#selector(NSWindow.selectPreviousTab(_:)),keyEquivalent:"[").keyEquivalentModifierMask = [.command,.shift]
+        windows.addItem(withTitle:"显示下一个标签页",action:#selector(NSWindow.selectNextTab(_:)),keyEquivalent:"]").keyEquivalentModifierMask = [.command,.shift]
+        windows.addItem(withTitle:"将标签页移到新窗口",action:#selector(NSWindow.moveTabToNewWindow(_:)),keyEquivalent:"")
+        windows.addItem(withTitle:"合并所有窗口",action:#selector(NSWindow.mergeAllWindows(_:)),keyEquivalent:"")
+        windows.addItem(.separator())
         windows.addItem(withTitle:"全部移到前面",action:#selector(NSApplication.arrangeInFront(_:)),keyEquivalent:"")
         NSApp.mainMenu = menu; NSApp.windowsMenu = windows
     }
@@ -229,8 +272,6 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
     }
     @objc func menuAction(_ sender: NSMenuItem) {
         let action = sender.representedObject as! String
-        if action == "quit" { NSApp.terminate(nil); return }
-        if action == "about" { NSApp.orderFrontStandardAboutPanel(options:[.applicationIcon:NSApp.applicationIconImage as Any]); return }
         web.evaluateJavaScript("window.__nativeAction?.(\(json(action)))")
     }
     func json(_ value: Any) -> String {
@@ -567,10 +608,10 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                         if current?.standardizedFileURL != url.standardizedFileURL { owner.open(url) }
                     } else {
                         do { web.evaluateJavaScript("window.__nativeDocument(\(json(try document(url))))") }
-                        catch { reply(id,["warning":"文档无法打开：" + error.localizedDescription]); return }
+                        catch { window.title = store.displayName; reply(id,["warning":"文档无法打开：" + error.localizedDescription]); return }
                     }
                 } else if !dirty && (!shouldRecover || session.frame != nil) {
-                    web.evaluateJavaScript("window.__nativeDocument(\(json(payload(""))))")
+                    web.evaluateJavaScript("window.__nativeDocument(\(json(payload("")))); window.__nativeAction('focusEditor')")
                 }
                 reply(id)
             case "viewPosition":
@@ -619,7 +660,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
             case "openRecent":
                 guard let path = args.first as? String, recent.contains(path) else { reply(id,error:"该文档已不在最近记录中。"); return }
                 let url = URL(fileURLWithPath:path)
-                if let other = owner.occupant(url,except:self) { other.window.makeKeyAndOrderFront(nil); reply(id); return }
+                if let other = owner.occupant(url,except:self) { other.activate(); reply(id); return }
                 guard mayDiscard() else { reply(id); return }
                 reply(id,try document(url))
             case "open", "openSearch":
@@ -628,7 +669,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 else { let panel = NSOpenPanel(); panel.allowedFileTypes = ["md","markdown","txt"]; panel.allowsMultipleSelection = false; if panel.runModal() == .OK { url = panel.url } }
                 if let url {
                     if let other = owner.occupant(url,except:self) {
-                        other.window.makeKeyAndOrderFront(nil)
+                        other.activate()
                         if method == "openSearch" { reply(id,error:"文档已在另一窗口打开，请在该窗口定位。") } else { reply(id) }
                         return
                     }
