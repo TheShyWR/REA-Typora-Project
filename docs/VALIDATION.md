@@ -2,29 +2,49 @@
 
 ## 验证入口
 
-当前版本为 0.43.0。以下按版本记录实际执行的验收。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
+当前版本为 0.44.0。以下按版本记录实际执行的验收。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
 
 本机持久验证目录：`/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w`。测试脚本和样例留在该目录的 `outputs/0.*-validation/`，不放回源码仓库。仓库没有 `npm test`。
+
+本机用 Bash 盘点时若出现 `Bad CPU type in executable` 或误报没有 Git 仓库，先用 `/usr/bin/git status -sb` 核对。2026-12-13 实测 Bash 优先找到仅含 Intel 架构的 `/usr/local/bin/git`。发布脚本已使用系统 Git，无需修改全局配置。
 
 ```sh
 cd /Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w
 node --test outputs/0.*-validation/*.test.mjs
 ```
 
-以下命令从仓库根运行。浏览器测试读取当前 `dist/`，修改前端后先用 `npm run build:mac` 更新构建。只复核已归档的 0.43.0 时，设置 `evidence` 后运行最后一条即可，无需重新打包。
+以下命令从仓库根运行。浏览器测试读取当前 `dist/`，修改前端后先用 `npm run build:mac` 更新构建。只复核已归档的 0.44.0 时，设置 `evidence` 后运行最后一条即可，无需重新打包。
 
 ```sh
-evidence=/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w/outputs/0.43.0-validation
+evidence=/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w/outputs/0.44.0-validation
 zsh "$evidence/native.zsh"
 zsh "$evidence/regress.zsh"
+node "$evidence/field-ime.mjs"
 python3 "$evidence/check-final.py"
 ```
 
-原生回归串联历史夹具、0.39 的写作偏好、0.40 的会话、0.41 的导航、0.42 的改名和 0.43 的链接检查，真实转换依赖 0.27.0 目录下留存的 Pandoc。浏览器脚本包含上述 JS 测试、十二组实际前端与原生桥替身回归，以及组合输入专项。`check-final.py` 检查该版归档应用、原件、编辑结果、会话、外部改写及改名后的引用，公开下载比对另见[发布流程](RELEASING.md)。
+原生回归串联历史夹具、0.39 的写作偏好、0.40 的会话、0.41 的导航、0.42 的改名、0.43 的链接及 0.44 的简写偏好检查，真实转换依赖 0.27.0 目录下留存的 Pandoc。浏览器脚本包含上述 JS 测试、十三组实际前端与原生桥替身回归，以及组合输入专项。`check-final.py` 检查该版归档应用、原件、编辑结果、混合换行和未改动的链接目标，公开下载比对另见[发布流程](RELEASING.md)。
 
-实机验收先发现当前会话的 Computer Use 接口并读取工具说明。0.43.0 使用 `cua_repl` 和 `cua.getApp(完整路径)`。新会话、内核重置或换包后，重新绑定目标并验证一次可撤回的界面操作。核对解压 app 路径及辅助功能树里的 Web 资源 URL，避免同名旧进程干扰。分别记录浏览器替身、原生测试和最终包实机结果。对照 Typora 时若出现信息窗口，可点正常的“关闭”按钮后重新核对当前文档，再继续原定步骤。若无法恢复操作，记录实际提示并及时告知用户，不改授权设置。
+行内编辑基线可先从仓库外的 `outputs/` 运行以下测试，覆盖标记显隐、源码选区、原有 HTML 样式、按键及链接。完整验收仍需运行全套回归。新版本沿用此前的浏览器和原生入口，新增测试写入新目录，避免覆盖旧证据。
 
-把可重跑脚本、夹具、失败记录、解压包及公开回下载凭证及时放入本版持久目录。0.43.0 的最终包在 `release-package/`，发布回执在 `public/publication-receipt.json`，归档文件可用同目录下的 `check-final.py` 复核。更早的暂停说明记录当时状态。
+```sh
+cd /Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w/outputs
+node --test 0.24.0-validation/markers.test.mjs 0.24.0-validation/mode-selection.test.mjs 0.31.0-validation/inline-styles.test.mjs 0.38.0-validation/keys.test.mjs 0.43.0-validation/links.test.mjs 0.44.0-validation/inline.test.mjs
+```
+
+实机验收先发现当前会话的 Computer Use 接口并读取工具说明。0.44.0 使用 `cua_repl` 和 `cua.getApp(完整路径)`。新会话、内核重置或换包后，重新绑定目标并验证一次可撤回的界面操作。核对解压 app 路径及辅助功能树里的 Web 资源 URL，避免同名旧进程干扰。分别记录浏览器替身、原生测试和最终包实机结果。对照 Typora 时若出现信息窗口，可点正常的“关闭”按钮后重新核对当前文档，再继续原定步骤。若无法恢复操作，记录实际提示并及时告知用户，不改授权设置。
+
+把可重跑脚本、夹具、失败记录、解压包及公开回下载凭证及时放入本版持久目录。0.44.0 的最终包在 `release-package/`，发布回执在 `public/publication-receipt.json`，归档文件可用同目录下的 `check-final.py` 复核。更早的暂停说明记录当时状态。
+
+## 0.44.0 行内标记编辑与 Markdown 简写（2026-12-18）
+
+证据在 `outputs/0.44.0-validation/`。启动前核对 0.43.0 的回执、标签、远端与三份交接文档。33 项基线通过。样稿、失败日志与 ZIP 均留在源码仓库外。
+
+- Computer Use 打开本机 Typora 1.9.4 / 7260，关闭信息窗后确认 `typora.md`。默认三项均关，只有双波浪线显示删除线。开启三项、重启后实测上下标、高亮、内部空格、转义、代码、嵌套与链接。键盘移动显示内外标记，进入链接显示地址与标题，退格并撤销还原。原版单个星号的删除未稳定复现。三项均恢复为关，原稿未变，见 `typora.txt` 和 `baseline.md`。
+- 失败复现见 `before.log`、`probe-1.log`、`browser-ZMb0M8eb`、`regression-YJUFXFWe/` 和 `browser-xc3g6eO0`。分别处理了简写解析、同范围标记次序、虚拟光标抢先处理方向键、独立动作测试缺少原位输入上下文和链接后继承粗体。保留原有测试，最终 JS 184/184，十三组实际前端与原生桥替身、跨段组合及快速重输专项通过，见 `regression-0lQKN3He/`。覆盖双模式反向包裹、逐键简写、HTML 输出、分隔符与地址定位、非法改写拒绝，含 0.43 链接和脚注回归。
+- `native.log` 记录原生旧五组 32、21、28、48、27 项，批量恢复 11 组，移动 18、19 项，副本 26 项，转换 41 项，偏好 29 项，会话 12 项，导航 28 项，改名 48 项及别名检查，链接 38 项和三项新偏好的迁移、持久化与无效值拒绝。
+- 解压包 0.44.0（46）通过严格签名校验。Computer Use 按完整路径绑定并核实 Web 资源 URL。实测退格删一个星号、Esc 取消、点击原位改斜体、格式菜单高亮、链接中单独选中粗体和修改带标题的地址、嵌套内层改中文高亮、撤销重做、保存和重开。反向选中 Word 切换两次仍选中该词。偏好三项恢复为关。见 `ui-tested.txt` 和 `check-final.log`，包括 67 个应用文件与 ZIP 逐件比对、两份编辑稿精确改动、原版同稿、目标文件及 BOM 混合 CRLF/LF/CR 未变。
+- 本版系统自动按键只产生拉丁字母。中文高亮实机使用粘贴，真实拼音候选、跨段取消和快速重输待实测。另用 Chromium 组合输入接口验证原位候选取消、切换和关闭拦截、提交中文及一步撤销，见 `field-ime.log`。实机单、双波浪线和上标逐键通过，工具等号键实际发出加号，高亮改由菜单和源码实测，逐键等号仅在浏览器验证。
 
 ## 0.43.0 跨文档链接、引用与脚注编辑（2026-12-13）
 

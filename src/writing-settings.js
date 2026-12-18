@@ -1,4 +1,4 @@
-export const defaultWritingSettings = { theme: 'light', lightPalette: 'sage', darkPalette: 'pine', darkThemeCSS: '', fontFamily: 'system', sourceFont: 'mono', zoom: 100, focus: false, fontSize: 16, lineHeight: 1.9, contentWidth: 900, typewriter: false, themeCSS: '', paper: 'system', pdfHeader: false, pdfFooter: false };
+export const defaultWritingSettings = { theme: 'light', lightPalette: 'sage', darkPalette: 'pine', darkThemeCSS: '', fontFamily: 'system', sourceFont: 'mono', zoom: 100, focus: false, highlight: false, superscript: false, subscript: false, fontSize: 16, lineHeight: 1.9, contentWidth: 900, typewriter: false, themeCSS: '', paper: 'system', pdfHeader: false, pdfFooter: false };
 export function createWritingSettings({ read, write, apply, report }) {
   let value = { ...defaultWritingSettings }, saving = false, generation = 0;
   return {

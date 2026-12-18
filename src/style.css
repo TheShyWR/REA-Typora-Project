@@ -213,3 +213,8 @@ body.exporting { margin:0 }
 .ref-rename { display:flex; align-items:center; gap:8px; margin:12px 0; }
 .ref-rename button { white-space:nowrap; color:var(--rea-accent); }
 #reference-dialog button:disabled { opacity:.5; }
+.milkdown .ProseMirror .rea-inline-hidden { display: none; }
+.milkdown .ProseMirror .rea-inline-source {
+  max-width: 100%; padding: 1px 3px; border: 0; border-radius: 3px; outline: 1px solid var(--rea-accent);
+  font: .94em/1.5 var(--source-font); background: var(--rea-paper); color: var(--rea-ink); vertical-align: baseline;
+}

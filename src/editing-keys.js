@@ -1,6 +1,7 @@
 import { AllSelection, TextSelection } from '@milkdown/kit/prose/state';
 import { splitListItem } from '@milkdown/kit/prose/schema-list';
 import { closeHistory } from '@milkdown/kit/prose/history';
+import { shorthandTokens } from './inline-styles.js';
 
 const pairs = { '(': ')', '[': ']', '{': '}', '"': '"', "'": "'" };
 const closers = Object.values(pairs);
@@ -27,7 +28,36 @@ function commit(view, tr) {
   return true;
 }
 
-export function richKey(view, event) {
+const shortcuts = { '=': 'highlight', '^': 'superscript', '~': 'subscript' };
+
+// Replace Milkdown's single-or-double tilde rule. Only consume the closing
+// keystroke after the resulting document has passed a full parse check.
+export function finishInline(view, from, to, text, syntax, accepts) {
+  if (view.composing || from !== to || !Object.hasOwn(shortcuts, text)) return false;
+  const { state } = view, pos = state.doc.resolve(from);
+  if (!pos.parent.isTextblock || pos.parent.type.spec.code) return false;
+  const line = pos.parent.textBetween(0, pos.parentOffset, '', '\ufffc') + text;
+  const name = line.endsWith('~~') ? 'strike_through' : shortcuts[text];
+  if (name !== 'strike_through' && !syntax[name]) return false;
+  const token = shorthandTokens[name] ?? '~~';
+  if (!line.endsWith(token)) return false;
+  const end = line.length - token.length, start = line.lastIndexOf(token, end - token.length);
+  const body = line.slice(start + token.length, end);
+  if (start < 0 || !body || /[\n\ufffc]|^\s|\s$/.test(body) ||
+      (token.length === 1 && /\s/.test(body)) || line[start - 1] === '\\' ||
+      line[start - 1] === text || line[start + token.length] === text || line[end - 1] === text) return false;
+  const a = pos.start() + start, b = a + body.length;
+  const type = state.schema.marks[name];
+  if (!pos.parent.type.allowsMarkType(type) || state.doc.rangeHasMark(a, from, state.schema.marks.inlineCode) ||
+      state.doc.rangeHasMark(a, from, type)) return false;
+  const tr = state.tr.delete(pos.start() + end, from).delete(a, a + token.length);
+  tr.addMark(a, b, type.create(name === 'strike_through' ? null : { shorthand: true }));
+  tr.setSelection(TextSelection.create(tr.doc, b)).setStoredMarks(pos.marks());
+  if (!accepts(tr.doc)) return false;
+  return commit(view, tr);
+}
+
+export function richKey(view, event, syntax = {}) {
   if (!plainKey(event) || view.composing) return false;
   const { state } = view, { doc } = state;
   let selection = state.selection;
@@ -48,6 +78,13 @@ export function richKey(view, event) {
     });
   }
   const key = event.key;
+  const style = shortcuts[key];
+  if (!empty && syntax[style] && !doc.rangeHasMark(from, to, state.schema.marks.inlineCode)) {
+    const body = doc.textBetween(from, to, '', '\ufffc');
+    if (!/[\n\ufffc]|^\s|\s$/.test(body) && (style === 'highlight' || !/\s/.test(body))) {
+      return commit(view, state.tr.addMark(from, to, state.schema.marks[style].create({ shorthand: true })));
+    }
+  }
   if (key !== 'Backspace' && !Object.hasOwn(pairs, key) && !closers.includes(key)) return false;
   const left = $from.nodeBefore?.text?.at(-1), right = $to.nodeAfter?.text?.[0];
   const action = pairAction(key, left, right, !empty);
@@ -85,7 +122,7 @@ export function indentLines(value, start, end, outdent) {
   return { from, to, text, start: a, end: b };
 }
 
-export function sourceKey(field, event) {
+export function sourceKey(field, event, syntax = {}) {
   if (!plainKey(event)) return;
   const { value, selectionStart: start, selectionEnd: end, selectionDirection } = field;
   const { key } = event;
@@ -101,6 +138,10 @@ export function sourceKey(field, event) {
     if (!event.shiftKey && start === end) return replace(start, end, '  ', start + 2, end + 2);
     const edit = indentLines(value, start, end, event.shiftKey);
     return replace(edit.from, edit.to, edit.text, edit.start, edit.end);
+  }
+  const style = shortcuts[key], token = shorthandTokens[style];
+  if (start !== end && syntax[style] && !(style === 'highlight' ? /\n|^\s|\s$/ : /\s/).test(value.slice(start, end))) {
+    return replace(start, end, token + value.slice(start, end) + token, start + token.length, end + token.length);
   }
   const action = pairAction(key, value[start - 1], value[end], start !== end);
   if (action === 'skip') {

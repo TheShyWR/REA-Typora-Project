@@ -17,6 +17,13 @@
       <label class="checkbox-label"><input type="checkbox" id="pref-focus">段落专注（排版）</label>
       <label class="checkbox-label"><input type="checkbox" id="pref-typewriter">打字机模式</label>
     </div>
+    <details><summary>Markdown 简写（新建或重新打开文稿时生效）</summary>
+      <div class="settings-grid">
+        <label class="checkbox-label"><input type="checkbox" id="pref-highlight">高亮 ==文字==</label>
+        <label class="checkbox-label"><input type="checkbox" id="pref-superscript">上标 x^2^</label>
+        <label class="checkbox-label"><input type="checkbox" id="pref-subscript">下标 H~2~O</label>
+      </div>
+    </details>
     <details><summary>PDF 设置</summary><div class="settings-grid"><label>PDF 纸张<select id="pref-paper"><option value="system">系统默认</option><option>A4</option><option>Letter</option></select></label><label class="checkbox-label"><input type="checkbox" id="pref-pdfHeader">PDF 页眉显示文档名</label><label class="checkbox-label"><input type="checkbox" id="pref-pdfFooter">PDF 页脚显示页码</label></div></details>
     <p>更改自动保存到本机并同步到其他窗口。写作缩放只改变屏幕上的字号。</p>
     <div id="settings-status" role="status"></div>

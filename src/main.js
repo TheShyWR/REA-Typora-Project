@@ -10,12 +10,13 @@ import { createSelectionMap } from './mode-selection.js';
 import { currentCodeBlock, editCode, insertSizedTable, inOneTable } from './block-tools.js';
 import { selectedRect } from '@milkdown/kit/prose/tables';
 import { runFormatting } from './formatting.js';
-import { richKey, sourceKey } from './editing-keys.js';
+import { finishInline, richKey, sourceKey } from './editing-keys.js';
 import { configureEmptyTasks, emptyTasks } from './empty-tasks.js';
 import { trailingConfig } from '@milkdown/kit/plugin/trailing';
 import { Slice, Fragment } from '@milkdown/kit/prose/model';
-import { inlineStyleHandlers, inlineStyleMarks, inlineStyleRemark, maskInlineStyleTags } from './inline-styles.js';
-import { inlineMarkers } from './inline-markers.js';
+import { inlineLinkSpec, inlineStyleHandlers, inlineStyleMarks, inlineStyleRemark, maskInlineStyleTags, parseInlineStyles, parseShorthands } from './inline-styles.js';
+import { remarkGFMPlugin, strikethroughInputRule } from '@milkdown/kit/preset/gfm';
+import { inlineMarkers, markerKey, showInlineField } from './inline-markers.js';
 import { createWritingSettings, defaultWritingSettings } from './writing-settings.js';
 import { typewriterPlugin, sourceTypewriter } from './typewriter.js';
 import { Crepe } from '@milkdown/crepe';
@@ -31,7 +32,7 @@ import { imageTransferPlan } from './image-transfer.js';
 import { importImageFiles } from './image-import.js';
 import { referenceDefinition, referenceImages, referenceLink } from './references.js';
 import { showReferencePanel } from './reference-panel.js';
-import { imageSchema, remarkInlineLinkPlugin } from '@milkdown/kit/preset/commonmark';
+import { imageSchema, linkSchema, remarkInlineLinkPlugin } from '@milkdown/kit/preset/commonmark';
 import { focusDecorations } from './focus.js';
 import { markdownProtection } from './safety.js';
 import { frontMatterNode, frontMatterRemark, frontMatterGuard, validFrontMatter, frontMatterError } from './front-matter.js';
@@ -58,6 +59,7 @@ protection.hidden = true; $('editor').before(protection);
 let originalRichState, editorRaw, imageToken, importing = false, composing = false, sourceSearchIndex = 0;
 let regexResult, regexWorker, regexTimer, regexAfterReplace;
 let sourceLineEnding = '\n';
+let syntax = defaultWritingSettings, inlineDraft, mapped;
 let documentRevision = 0, positionFrame = 0, outlineTimer = 0;
 let currentPath, workspacePath, pendingFilesChange = false, checkingFiles = false;
 let name = '未命名.md', raw = '# 开始写作\n\n让想法在这里生长。输入 **Markdown**，即时看到排版。\n\n## 一个安静的写作空间\n\n- 使用顶部按钮打开和保存文件\n- 输入 `/` 插入标题、表格或代码块\n- 在源码与排版视图之间自由切换\n\n> 好的文字，始于一个简单的念头。\n\n## 今天的计划\n\n- [ ] 记录灵感\n- [ ] 写下第一段\n- [ ] 整理成篇\n', saved = raw, sourceMode = false, loading = true, busy = false;
@@ -65,12 +67,19 @@ const crepe = new Crepe({ root: '#editor', defaultValue: raw, featureConfigs: { 
 crepe.editor.config(ctx => ctx.update(remarkStringifyOptionsCtx, options => ({ ...options, bullet: '-', listItemIndent: 'one', handlers: { ...options.handlers, ...inlineStyleHandlers, text: tocTextHandler } })));
 crepe.editor.config(ctx => {
   configureEmptyTasks(ctx);
+  ctx.update(remarkGFMPlugin.options.key, options => ({ ...options, singleTilde: false }));
   // A terminal list already accepts a caret. An extra paragraph intercepts Command-Down.
   ctx.update(trailingConfig.key, options => ({
     ...options, shouldAppend: (last, state) => !['bullet_list','ordered_list'].includes(last?.type.name) && options.shouldAppend(last, state)
   }));
   ctx.update(editorViewOptionsCtx, options => ({
-    ...options, handleKeyDown: (view, event) => !busy && !composing && !loading && !importing && richKey(view, event)
+    ...options, handleKeyDown: (view, event) => !busy && !composing && !loading && !importing &&
+      (markerKey(view, event, selectionMap, editInlineSpan) || richKey(view, event, syntax)),
+    handleTextInput: (view, from, to, text) => !busy && !composing && !loading && !importing &&
+      finishInline(view, from, to, text, syntax, doc => {
+        const value = richSource(doc);
+        return !protectionReason(value) && ctx.get(parserCtx)(value)?.eq(doc);
+      })
   }));
 });
 crepe.editor.config(ctx => ctx.update(uploadConfig.key, options => ({ ...options, uploader: async (files, schema) => {
@@ -109,19 +118,23 @@ crepe.editor.use($view(imageSchema.node, () => node => {
   return { dom, update };
 }));
 crepe.editor.config(ctx => ctx.update(imageSchema.key, previous => context => sizedImageSpec(previous(context))));
-crepe.editor.use(frontMatterRemark).use(frontMatterNode).use(sizedImageRemark).use(inlineStyleRemark).use(inlineStyleMarks).use(emptyTasks);
+crepe.editor.config(ctx => ctx.update(linkSchema.key, previous => context => inlineLinkSpec(previous(context))));
+crepe.editor.use(frontMatterRemark).use(frontMatterNode).use(sizedImageRemark).use(inlineStyleRemark(() => syntax)).use(inlineStyleMarks).use(emptyTasks);
 crepe.editor.use($prose(() => frontMatterGuard(message => { $('status').textContent = message; })));
 crepe.editor.use($prose(() => searchPlugin(renderSearch)));
 crepe.editor.use($prose(() => typewriterPlugin(document.querySelector('main'), () => !loading && !sourceMode && !composing && document.body.classList.contains('typewriter') && !document.body.classList.contains('exporting'))));
-crepe.editor.use($prose(() => inlineMarkers((range, side) => {
-  if (!busy && !loading && !composing && !sourceMode) editInlineSpan(range, side);
-})));
+crepe.editor.use($prose(() => inlineMarkers((range, side, key) => {
+  if (!busy && !loading && !composing && !sourceMode && !inlineDraft) return editInlineSpan(range, side, key);
+  return false;
+}, doc => loading ? null : selectionMap(doc))));
 crepe.editor.use($prose(() => extensionPlugin(followLink))).use($prose(extensionPreviews));
 await crepe.editor.remove(remarkInlineLinkPlugin);
+await crepe.editor.remove(strikethroughInputRule);
 crepe.editor.use(referenceDefinition).use(referenceLink).use(referenceImages);
 await crepe.create();
 const moveParser = crepe.editor.action(ctx => ctx.get(remarkCtx)().use(moveReferenceOffsets));
 const parseMoveSource = text => moveParser.parse(text);
+const parseInlineSource = text => parseShorthands(parseInlineStyles(parseMoveSource(text)), text, syntax);
 
 window.__nativePlanDocumentMove = ({ text, from, to, fromCanonical, toCanonical, sources, token }) => {
   if (!busy || composing || !document.body.inert || currentPath !== from || imageToken !== token || raw !== text || saved !== text) {
@@ -195,6 +208,7 @@ function applyWritingSettings(value) {
 }
 systemTheme.addEventListener('change', () => applyWritingSettings(settings.value));
 await settings.load();
+syntax = settings.value;
 window.__nativeRefreshSettings = () => settings.load();
 for (const field of $('preferences').querySelectorAll('select,input')) field.onchange = async () => {
   const key = field.id.slice(5), initial = defaultWritingSettings[key];
@@ -227,7 +241,7 @@ function renderOutline() {
   const source = $('source'), view = editorView();
   let headings = [];
   if (sourceMode) {
-    headings = crepe.editor.action(ctx => sourceHeadings(source.value, text => ctx.get(remarkCtx).parse(text)));
+    headings = sourceHeadings(source.value, parseInlineSource);
   } else {
     view.state.doc.descendants((node, pos) => {
       if (node.type.name === 'heading') headings.push({ level: node.attrs.level, title: node.textContent, from: pos + 1 });
@@ -282,6 +296,8 @@ function showMode() {
 }
 async function load(doc) {
   if (!doc) return;
+  mapped = null;
+  syntax = settings.value;
   documentRevision++; currentPath = doc.path; $('external-change').hidden = true;
   fileTree.setActive(doc.path);
   loading = true; imageToken = doc.path || doc.duplicate ? doc.imageToken : undefined; raw = doc.text; saved = doc.duplicate ? null : doc.savedText ?? doc.text; name = doc.name;
@@ -316,12 +332,17 @@ async function load(doc) {
   else if (raw !== saved) message = '已恢复未保存内容，请检查后保存';
   $('status').textContent = message + (doc.recentWarning ? '；' + doc.recentWarning : '');
 }
-function selectionMap() {
-  return crepe.editor.action(ctx => createSelectionMap(raw, ctx.get(remarkCtx).parse(raw), ctx.get(editorViewCtx).state.doc));
+function selectionMap(doc = editorView().state.doc) {
+  if (mapped?.doc !== doc || mapped.raw !== raw) {
+    // Decorations can run before the view update has refreshed raw.
+    const text = sourceMode ? raw : richSource(doc);
+    mapped = { doc, raw: text, map: createSelectionMap(text, parseInlineSource(text), doc) };
+  }
+  return mapped.map;
 }
 function locateHeading(fragment) {
   const view = editorView(), source = $('source');
-  const items = headingTargets(sourceMode ? sourceHeadings(source.value,parseMoveSource) : documentHeadings(view.state.doc));
+  const items = headingTargets(sourceMode ? sourceHeadings(source.value,parseInlineSource) : documentHeadings(view.state.doc));
   const key = fragment.normalize().toLowerCase();
   let target = items.find(h => h.id === key) ?? items.find(h => h.title.normalize().toLowerCase() === key);
   if (!sourceMode && !target) {
@@ -368,7 +389,7 @@ function applyLinkEdit(dialog, next, start, end, value) {
     if (!parsed || richSource(parsed) !== next) throw Error('排版保存会改变原文，请定位到源码编辑');
     const tr = view.state.tr.replaceWith(0,view.state.doc.content.size,parsed.content);
     if (dialog.id === 'link-dialog') {
-      const pos = createSelectionMap(next,parseMoveSource(next),tr.doc)?.toRich(start + value.length,-1);
+      const pos = createSelectionMap(next,parseInlineSource(next),tr.doc)?.toRich(start + value.length,-1);
       if (pos != null) tr.setSelection(TextSelection.near(tr.doc.resolve(pos))).scrollIntoView();
     }
     view.dispatch(closeHistory(tr));
@@ -380,7 +401,7 @@ function applyLinkEdit(dialog, next, start, end, value) {
 function linkCommand(kind) {
   const source = $('source'), view = editorView(), revision = documentRevision, before = raw;
   const text = sourceMode ? source.value : raw;
-  const range = sourceMode ? {anchor:source.selectionStart,head:source.selectionEnd} : selectionMap()?.toSourceSelection(view.state.selection);
+  const range = sourceMode ? {anchor:source.selectionStart,head:source.selectionEnd} : selectionMap()?.toSourceSelection(view.state.selection, true);
   if (!range) throw Error('无法确认当前位置，请切换到源码模式');
   const start = Math.min(range.anchor,range.head), end = Math.max(range.anchor,range.head);
   if (kind !== 'editLink') {
@@ -390,52 +411,96 @@ function linkCommand(kind) {
     return api.copyMarkdown(entry.url).then(() => { $('status').textContent = '已复制链接地址'; });
   }
   const dialog = $('link-dialog');
-  showLinkEditor({dialog, api, text, start, end, parse:parseMoveSource,
+  showLinkEditor({dialog, api, text, start, end, parse:parseInlineSource,
     current: () => !composing && !view.composing && before === raw && revision === documentRevision,
     apply: change => applyLinkEdit(dialog,change.next,change.start,change.end,change.value)
   });
 }
-function editInlineSpan(range, side) {
+function editInlineSpan(range, side, key) {
   const view = editorView(), selection = view.state.selection;
   const span = selectionMap()?.inlineSpan(range?.from ?? selection.from, range?.to ?? selection.to, range?.token);
-  if (!span) { $('status').textContent = '请将光标置于可定位的行内样式中'; return; }
-  const dialog = $('inline-dialog'), field = $('inline-fragment');
+  if (!span) { $('status').textContent = '请将光标置于可定位的行内样式中'; return false; }
   const before = view.state.doc, previous = raw, fragment = raw.slice(span.start, span.end);
-  field.value = fragment; $('inline-error').textContent = '';
-  dialog.showModal(); field.focus();
-  if (side < 0) field.setSelectionRange(0, range.token.length);
-  else if (side > 0) field.setSelectionRange(fragment.length - (range.close ?? range.token).length, fragment.length);
-  else field.select();
-  $('inline-apply').onclick = () => {
-    if (composing || view.composing) return;
-    if (raw !== previous || view.state.doc !== before) {
-      $('inline-error').textContent = '正文已变化，请关闭后重新选择'; return;
-    }
+  const inPlace = range && !range.token.startsWith('<') && !fragment.includes('\n');
+  const field = inPlace ? document.createElement('input') : $('inline-fragment');
+  const dialog = $('inline-dialog'), error = inPlace ? $('status') : $('inline-error');
+  function close() {
+    if (!inPlace) { dialog.close(); return; }
+    inlineDraft = null;
+    api?.referenceEditing?.(false);
+    showInlineField(view);
+    refresh(false);
+  }
+  function reject(message) {
+    error.textContent = message;
+    field.focus();
+    return false;
+  }
+  function apply() {
+    if (composing || view.composing) return false;
+    if (raw !== previous || view.state.doc !== before) return reject('正文已变化，请取消后重新选择');
     const value = field.value;
-    if (value === fragment) { dialog.close(); return; }
+    if (value === fragment) { close(); return true; }
     const next = raw.slice(0, span.start) + value + raw.slice(span.end);
     const reason = protectionReason(next);
-    if (reason) { $('inline-error').textContent = '无法保留此写法，请在源码模式编辑：' + reason; return; }
+    if (reason) return reject('无法保留此写法，请在源码模式编辑：' + reason);
     const parsed = crepe.editor.action(ctx => ctx.get(parserCtx)(next));
-    if (!parsed || richSource(parsed) !== next) {
-      $('inline-error').textContent = '排版保存会改变这段源码，请调整写法或使用源码模式'; return;
-    }
+    if (!parsed || richSource(parsed) !== next) return reject('排版保存会改变这段源码，请调整写法或使用源码模式');
     const block = before.resolve(span.from), start = block.start();
-    const updated = parsed?.nodeAt(start - 1);
-    if (!updated?.sameMarkup(block.parent)) { $('inline-error').textContent = '请只修改当前段落内的标记或文字'; return; }
+    const updated = parsed.nodeAt(start - 1);
+    if (!updated?.sameMarkup(block.parent)) return reject('请只修改当前段落内的标记或文字');
     const tr = view.state.tr.replaceWith(start, block.end(), updated.content);
-    if (!tr.doc.eq(parsed)) { $('inline-error').textContent = '跨块修改请使用源码模式'; return; }
-    tr.setSelection(TextSelection.create(tr.doc, Math.min(span.from, start + updated.content.size)));
-    view.dispatch(closeHistory(tr));
+    if (!tr.doc.eq(parsed)) return reject('跨块修改请使用源码模式');
+    const offset = span.start + field.selectionEnd;
+    const pos = createSelectionMap(next, parseInlineSource(next), parsed)?.toRich(offset, -1);
+    tr.setSelection(TextSelection.create(tr.doc, pos ?? Math.min(span.from, start + updated.content.size)));
+    close();
+    view.dispatch(closeHistory(tr).scrollIntoView());
     view.dispatch(closeHistory(view.state.tr).setMeta('addToHistory', false));
-    dialog.close();
-  };
+    return true;
+  }
+  field.value = fragment;
+  if (inPlace) {
+    inlineDraft = { field, apply };
+    field.className = 'rea-inline-source';
+    field.setAttribute('aria-label', '原位编辑行内 Markdown');
+    field.spellcheck = false;
+    field.oninput = () => { field.size = Math.max(4, field.value.length + 1); };
+    field.onkeydown = event => {
+      if (composing || event.isComposing || event.keyCode === 229) return;
+      if (event.key === 'Escape') { event.preventDefault(); close(); }
+      if (event.key === 'Enter' || event.key === 'Tab') { event.preventDefault(); apply(); }
+    };
+    api?.referenceEditing?.(true);
+    showInlineField(view, span, field);
+    error.textContent = '原位编辑 · 回车应用，Esc 取消';
+  } else {
+    error.textContent = '';
+    dialog.showModal(); field.focus();
+    $('inline-apply').onclick = apply;
+  }
+  if (inPlace && key) {
+    const boundary = side < 0 ? range.token.length : fragment.length - range.close.length;
+    const cursor = boundary + side;
+    if (key === 'Backspace' || key === 'Delete') {
+      field.setRangeText('', Math.min(cursor, boundary), Math.max(cursor, boundary), 'start');
+    } else field.setSelectionRange(cursor, cursor);
+  } else if (side < 0) field.setSelectionRange(0, range.token.length);
+  else if (side > 0) field.setSelectionRange(fragment.length - (range.close ?? range.token).length, fragment.length);
+  else field.select();
+  if (inPlace) field.oninput();
+  return true;
 }
+document.addEventListener('pointerdown', event => {
+  if (inlineDraft && event.target !== inlineDraft.field && !inlineDraft.apply()) {
+    event.preventDefault(); event.stopPropagation();
+  }
+}, true);
 $('inline-cancel').onclick = () => $('inline-dialog').close();
 $('inline-dialog').addEventListener('close', () => { $('inline-apply').onclick = null; focusEditor(); });
 async function toggleSource() {
   const source = $('source'), view = editorView();
-  let selection;
+  let selection, bookmark;
   if (sourceMode) {
     if (raw !== editorRaw && checkProtection()) {
       $('status').textContent = '已保留源码模式，详见上方保护提示';
@@ -454,8 +519,10 @@ async function toggleSource() {
       } finally { loading = false; }
     }
     selection = selectionMap()?.toRichSelection(anchor, head);
+    bookmark = { anchor, head };
   } else {
-    selection = selectionMap()?.toSourceSelection(view.state.selection);
+    const map = selectionMap();
+    selection = map?.richSelection === view.state.selection ? map.bookmark : map?.toSourceSelection(view.state.selection);
     if (source.value !== raw) source.value = raw;
   }
   sourceMode = !sourceMode;
@@ -467,7 +534,12 @@ async function toggleSource() {
       source.setSelectionRange(Math.min(selection.anchor, selection.head), Math.max(selection.anchor, selection.head), selection.anchor > selection.head ? 'backward' : 'forward');
     }
   } else {
-    if (selection) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, selection.anchor, selection.head)).scrollIntoView().setMeta('addToHistory', false));
+    if (selection) {
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, selection.anchor, selection.head)).scrollIntoView().setMeta('addToHistory', false));
+      // Several offsets in a delimiter or link destination share one rich caret.
+      // Reuse the exact source endpoints only while that selection is untouched.
+      Object.assign(selectionMap(), { richSelection: view.state.selection, bookmark });
+    }
     view.focus();
   }
   if (!selection) $('status').textContent = '已切换模式；此文档的精确光标映射暂不可用';
@@ -503,7 +575,7 @@ function sourceText() {
 }
 $('source').addEventListener('input', () => { raw = sourceText(); refresh(true, true); });
 $('source').addEventListener('keydown', event => {
-  if (!busy && !composing && !loading && !importing) sourceKey($('source'), event);
+  if (!busy && !composing && !loading && !importing) sourceKey($('source'), event, syntax);
 });
 for (const kind of ['paste', 'drop']) $('source').addEventListener(kind, event => {
   const files = (event.clipboardData || event.dataTransfer)?.files;
@@ -699,7 +771,7 @@ async function action(kind, file) {
         await api.copyMarkdown(text);
         $('status').textContent = kind === 'formatCodeCopy' ? '已复制代码块正文' : '已复制表格 Markdown'; return;
       }
-      if (!crepe.editor.action(ctx => runFormatting(view, kind, ctx))) $('status').textContent = '当前选区不适用此格式操作';
+      if (!crepe.editor.action(ctx => runFormatting(view, kind, ctx, syntax))) $('status').textContent = '当前选区不适用此格式操作';
     }
     else if (kind === 'copyMarkdown') {
       const view = editorView(), source = $('source');
@@ -1008,7 +1080,7 @@ $('findbar').onkeydown = event => {
 };
 let resumeFocus, frozenText;
 window.__nativeCloseState = () => {
-  if ($('link-dialog').open) return null;
+  if (inlineDraft || $('link-dialog').open) return null;
   if ($('quick-open').open) $('quick-open').close();
   if (busy || loading || composing || importing || document.body.inert || $('preferences').open || $('inline-dialog').open || $('reference-dialog').open || $('new-table').open || $('edit-code-block').open) return null;
   const position = capturePosition(sourceMode,$('source'),editorView(),document.querySelector('main'));
@@ -1049,7 +1121,7 @@ document.addEventListener('compositionstart', event => {
   composing = true;
   composition = null;
   const field = $('source');
-  if (event.target !== field && !editorDOM.contains(event.target)) return;
+  if (event.target === inlineDraft?.field || (event.target !== field && !editorDOM.contains(event.target))) return;
   composition = { raw, revision: documentRevision };
   if (event.target === field) {
     Object.assign(composition, { value: field.value, start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection });
@@ -1089,7 +1161,10 @@ document.addEventListener('compositionend', event => {
 }, true);
 editorDOM.setAttribute('role','textbox'); editorDOM.setAttribute('aria-label','排版正文');
 editorDOM.setAttribute('aria-multiline','true');
-api?.onAction(action);
+// Native menu commands have no preceding pointerdown in the web view.
+api?.onAction((kind, file) => {
+  if (!inlineDraft || inlineDraft.apply()) return action(kind, file);
+});
 $('reference-dialog').addEventListener('close', () => api?.referenceEditing?.(false));
 api?.onDocument(async doc => {
   await load(doc);

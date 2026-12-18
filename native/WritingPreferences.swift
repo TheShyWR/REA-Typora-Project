@@ -3,6 +3,7 @@ import Foundation
 final class WritingPreferences {
     static let initial: [String:Any] = [
         "theme":"light","lightPalette":"sage","darkPalette":"pine","darkThemeCSS":"",
+        "highlight":false,"superscript":false,"subscript":false,
         "fontFamily":"system","sourceFont":"mono","zoom":100,"focus":false,"fontSize":16,"lineHeight":1.9,"contentWidth":900,"typewriter":false,"themeCSS":"","paper":"system","pdfHeader":false,"pdfFooter":false]
     private let defaults: UserDefaults
     private let key = "writingPreferences"
@@ -45,7 +46,7 @@ final class WritingPreferences {
               let dark = value["darkPalette"] as? String, ["pine","ocean","graphite","custom"].contains(dark),
               let zoom = value["zoom"] as? Int, [50,67,80,90,100,110,125,150,175,200].contains(zoom),
               let darkCSS = value["darkThemeCSS"] as? String, darkCSS.utf8.count <= 4096,
-              value["focus"] is Bool,
+              value["focus"] is Bool, value["highlight"] is Bool, value["superscript"] is Bool, value["subscript"] is Bool,
               let size = value["fontSize"] as? Int, [14,16,18,20,22].contains(size),
               let height = value["lineHeight"] as? Double, [1.6,1.9,2.2].contains(height),
               let width = value["contentWidth"] as? Int, [700,900,1100].contains(width),

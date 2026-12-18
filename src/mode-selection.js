@@ -1,4 +1,4 @@
-import { parseInlineStyles, styleTags } from './inline-styles.js';
+import { parseInlineStyles, shorthandTokens, styleTags } from './inline-styles.js';
 import { parseSizedImage } from './image-size.js';
 import { parseEmptyTasks } from './empty-tasks.js';
 import { decodeString } from 'micromark-util-decode-string';
@@ -34,12 +34,17 @@ export function createSelectionMap(markdown, ast, doc) {
   function inline(node, output, base) {
     const start = base + output.length;
     if (!inlineContent(node, output, base)) return false;
-    if (['strong', 'emphasis', 'delete', 'inlineCode'].includes(node.type) || Object.hasOwn(styleTags, node.type)) {
+    if (node.type === 'link' && markdown[node.position.start.offset] === '[' && node.children.length) {
+      const end = node.position.end.offset, close = markdown.slice(node.children.at(-1).position.end.offset, end);
+      if (close.startsWith('](')) spans.push({ from: start, to: base + output.length, start: node.position.start.offset, end, delimiter: '[', close });
+    } else if (['strong', 'emphasis', 'delete', 'inlineCode'].includes(node.type) || Object.hasOwn(styleTags, node.type)) {
       const offset = node.position.start.offset;
-      const delimiter = styleTags[node.type] ? '<' + styleTags[node.type] + '>'
+      const delimiter = node.shorthand ? shorthandTokens[node.type]
+        : styleTags[node.type] ? '<' + styleTags[node.type] + '>'
         : node.type === 'inlineCode' ? /^`+/.exec(markdown.slice(offset))[0]
         : markdown.slice(offset, offset + (node.type === 'emphasis' ? 1 : 2));
-      spans.push({ from: start, to: base + output.length, start: offset, end: node.position.end.offset, delimiter });
+      const close = delimiter.startsWith('<') ? '</' + styleTags[node.type] + '>' : delimiter;
+      spans.push({ from: start, to: base + output.length, start: offset, end: node.position.end.offset, delimiter, close });
     }
     return true;
   }
@@ -127,6 +132,10 @@ export function createSelectionMap(markdown, ast, doc) {
     return { anchor: convert(anchor, anchor < head ? 1 : -1), head: convert(head, head > anchor ? -1 : 1) };
   }
   return {
+    activeSpans({ anchor, head }) {
+      const parents = spans.filter(span => (span.from <= anchor && anchor <= span.to) || (span.from <= head && head <= span.to));
+      return spans.filter(span => parents.some(parent => parent.start <= span.start && parent.end >= span.end));
+    },
     inlineSpan(from, to, token) {
       // Children are visited first, so a caret in nested styles edits the innermost one.
       return spans.find(span => token
@@ -135,7 +144,17 @@ export function createSelectionMap(markdown, ast, doc) {
     },
     toSource: (position, bias = 1) => translate(position, 'rich', 'source', bias),
     toRich: (offset, bias = 1) => translate(offset, 'source', 'rich', bias),
-    toSourceSelection(value) { return selection(value.anchor, value.head, this.toSource); },
+    toSourceSelection({ anchor, head }, wrap = false) {
+      if (anchor === head) return selection(anchor, head, this.toSource);
+      const from = Math.min(anchor, head), to = Math.max(anchor, head);
+      let start = this.toSource(from), end = this.toSource(to, -1);
+      // Keep complete nested pairs balanced at either edge of a larger selection.
+      for (const span of spans) {
+        if (span.from === from && (span.to < to || (wrap && span.to === to))) start = Math.min(start, span.start);
+        if (span.to === to && (span.from > from || (wrap && span.from === from))) end = Math.max(end, span.end);
+      }
+      return anchor < head ? { anchor: start, head: end } : { anchor: end, head: start };
+    },
     toRichSelection(anchor, head) { return selection(anchor, head, this.toRich); }
   };
 }

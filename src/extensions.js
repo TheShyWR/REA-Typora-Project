@@ -5,7 +5,11 @@ import { closeHistory } from '@milkdown/kit/prose/history';
 
 export function tocTextHandler(node, parent, state, info) {
   if (parent?.type === 'paragraph' && parent.children.length === 1 && /^\[toc\]$/i.test(node.value)) return node.value;
-  return defaultHandlers.text(node, parent, state, info);
+  // With singleTilde disabled, lone tildes are plain text. Keep escapes
+  // around runs that could open a fence or a strikethrough.
+  return defaultHandlers.text(node, parent, state, info)
+    .replace(/(?<![\\~])\\~(?!\\?~)/g, '~')
+    .replace(/(?<!\\)\\=(?==[^\s=])/, '=');
 }
 
 export function documentHeadings(doc) {

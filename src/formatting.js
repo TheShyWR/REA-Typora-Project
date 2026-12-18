@@ -98,8 +98,13 @@ function clearInlineStyles(state, dispatch) {
   return true;
 }
 
-export function formattingCommand(kind, schema, ctx) {
+export function formattingCommand(kind, schema, ctx, syntax = {}) {
   const { nodes, marks } = schema;
+  const style = name => (state, dispatch) => {
+    const { from, to } = state.selection;
+    const shorthand = !!syntax[name] && (name === 'highlight' || !/\s/.test(state.doc.textBetween(from, to, '\n')));
+    return toggleMark(marks[name], { shorthand })(state, dispatch);
+  };
   const heading = /^formatHeading([1-6])$/.exec(kind);
   if (heading) return setBlockType(nodes.heading, { level: Number(heading[1]) });
   const commands = {
@@ -122,9 +127,9 @@ export function formattingCommand(kind, schema, ctx) {
     formatTableCenter: () => alignTableColumn('center'),
     formatTableRight: () => alignTableColumn('right'),
     formatUnderline: () => toggleMark(marks.underline),
-    formatHighlight: () => toggleMark(marks.highlight),
-    formatSuperscript: () => toggleMark(marks.superscript),
-    formatSubscript: () => toggleMark(marks.subscript),
+    formatHighlight: () => style('highlight'),
+    formatSuperscript: () => style('superscript'),
+    formatSubscript: () => style('subscript'),
     formatClear: () => clearInlineStyles,
     formatBold: () => toggleMark(marks.strong),
     formatItalic: () => toggleMark(marks.emphasis),
@@ -142,14 +147,14 @@ export function formattingCommand(kind, schema, ctx) {
   return commands[kind]?.();
 }
 
-export function runFormatting(view, kind, ctx) {
+export function runFormatting(view, kind, ctx, syntax) {
   if (view.composing) return false;
   const { state } = view;
   const { from, to, $from } = state.selection;
   let metadata = $from.parent.type.name === 'front_matter';
   state.doc.nodesBetween(from, to, node => { if (node.type.name === 'front_matter') metadata = true; });
   if (metadata) return false;
-  const command = formattingCommand(kind, state.schema, ctx);
+  const command = formattingCommand(kind, state.schema, ctx, syntax);
   if (!command) return false;
   const applied = command(state, tr => view.dispatch(closeHistory(tr)), view);
   if (applied) {
