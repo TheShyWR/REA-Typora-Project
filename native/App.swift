@@ -218,7 +218,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         for item in menu.items.compactMap({$0.submenu}).flatMap({$0.items}) where ["focusEditor","focusNavigation","saveAll","closeAll","openWindow"].contains(item.representedObject as? String ?? "") {
             item.keyEquivalentModifierMask = [.command,.option]
         }
-        for (title, action, key) in [("复制为 Markdown","copyMarkdown",""),("粘贴为纯文本","pastePlain","V")] {
+        for (title, action, key) in [("复制为纯文本","copyPlain",""),("复制为 Markdown","copyMarkdown",""),("粘贴为纯文本","pastePlain","V")] {
             let item = NSMenuItem(title:title,action:#selector(menuAction(_:)),keyEquivalent:key)
             item.representedObject = action; item.target = owner; editMenu.addItem(item)
         }

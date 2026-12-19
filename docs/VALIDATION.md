@@ -2,7 +2,7 @@
 
 ## 验证入口
 
-当前版本为 0.44.0。以下按版本记录实际执行的验收。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
+当前版本为 0.45.0。以下按版本记录实际执行的验收。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
 
 本机持久验证目录：`/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w`。测试脚本和样例留在该目录的 `outputs/0.*-validation/`，不放回源码仓库。仓库没有 `npm test`。
 
@@ -13,28 +13,38 @@ cd /Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w
 node --test outputs/0.*-validation/*.test.mjs
 ```
 
-以下命令从仓库根运行。浏览器测试读取当前 `dist/`，修改前端后先用 `npm run build:mac` 更新构建。只复核已归档的 0.44.0 时，设置 `evidence` 后运行最后一条即可，无需重新打包。
+以下命令从仓库根运行。浏览器测试读取当前 `dist/`，修改前端后先用 `npm run build:mac` 更新构建。只复核已归档的 0.45.0 时，设置 `evidence` 后运行最后一条即可，无需重新打包。
 
 ```sh
-evidence=/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w/outputs/0.44.0-validation
+evidence=/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w/outputs/0.45.0-validation
 zsh "$evidence/native.zsh"
 zsh "$evidence/regress.zsh"
-node "$evidence/field-ime.mjs"
 python3 "$evidence/check-final.py"
 ```
 
-原生回归串联历史夹具、0.39 的写作偏好、0.40 的会话、0.41 的导航、0.42 的改名、0.43 的链接及 0.44 的简写偏好检查，真实转换依赖 0.27.0 目录下留存的 Pandoc。浏览器脚本包含上述 JS 测试、十三组实际前端与原生桥替身回归，以及组合输入专项。`check-final.py` 检查该版归档应用、原件、编辑结果、混合换行和未改动的链接目标，公开下载比对另见[发布流程](RELEASING.md)。
+原生回归串联历史夹具、0.39 的写作偏好、0.40 的会话、0.41 的导航、0.42 的改名、0.43 的链接及 0.44 的简写偏好检查，真实转换依赖 0.27.0 目录下留存的 Pandoc。浏览器脚本包含上述 JS 测试、十四组实际前端与原生桥替身回归，以及 0.38 的取消与快速重输、0.44 的原位输入专项。`check-final.py` 检查该版归档应用、原件、编辑结果、有序列表和混合行尾，公开下载比对另见[发布流程](RELEASING.md)。
 
-行内编辑基线可先从仓库外的 `outputs/` 运行以下测试，覆盖标记显隐、源码选区、原有 HTML 样式、按键及链接。完整验收仍需运行全套回归。新版本沿用此前的浏览器和原生入口，新增测试写入新目录，避免覆盖旧证据。
+选区和输入基线可先从仓库外的 `outputs/` 运行以下测试，覆盖标记显隐、源码选区、原有 HTML 样式、按键及链接。完整验收仍需运行全套回归。新版本沿用此前的浏览器和原生入口，新增测试写入新目录，避免覆盖旧证据。
 
 ```sh
 cd /Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w/outputs
-node --test 0.24.0-validation/markers.test.mjs 0.24.0-validation/mode-selection.test.mjs 0.31.0-validation/inline-styles.test.mjs 0.38.0-validation/keys.test.mjs 0.43.0-validation/links.test.mjs 0.44.0-validation/inline.test.mjs
+node --test 0.24.0-validation/markers.test.mjs 0.24.0-validation/mode-selection.test.mjs 0.31.0-validation/inline-styles.test.mjs 0.38.0-validation/keys.test.mjs 0.43.0-validation/links.test.mjs 0.44.0-validation/inline.test.mjs 0.45.0-validation/endings.test.mjs
 ```
 
-实机验收先发现当前会话的 Computer Use 接口并读取工具说明。0.44.0 使用 `cua_repl` 和 `cua.getApp(完整路径)`。新会话、内核重置或换包后，重新绑定目标并验证一次可撤回的界面操作。核对解压 app 路径及辅助功能树里的 Web 资源 URL，避免同名旧进程干扰。分别记录浏览器替身、原生测试和最终包实机结果。对照 Typora 时若出现信息窗口，可点正常的“关闭”按钮后重新核对当前文档，再继续原定步骤。若无法恢复操作，记录实际提示并及时告知用户，不改授权设置。
+实机验收先发现当前会话的 Computer Use 接口并读取工具说明。0.45.0 使用 `cua_repl` 和 `cua.getApp(完整路径)`。新会话、内核重置或换包后，重新绑定目标并验证一次可撤回的界面操作。核对解压 app 路径及辅助功能树里的 Web 资源 URL，避免同名旧进程干扰。分别记录浏览器替身、原生测试和最终包实机结果。对照 Typora 时若出现信息窗口，可点正常的“关闭”按钮后重新核对当前文档，再继续原定步骤。若无法恢复操作，记录实际提示并及时告知用户，不改授权设置。
 
-把可重跑脚本、夹具、失败记录、解压包及公开回下载凭证及时放入本版持久目录。0.44.0 的最终包在 `release-package/`，发布回执在 `public/publication-receipt.json`，归档文件可用同目录下的 `check-final.py` 复核。更早的暂停说明记录当时状态。
+把可重跑脚本、夹具、失败记录、解压包及公开回下载凭证及时放入本版持久目录。0.45.0 的最终包在 `release-package/`，发布回执在 `public/publication-receipt.json`，归档文件可用同目录下的 `check-final.py` 复核。更早的暂停说明记录当时状态。
+
+## 0.45.0 复杂选区与输入（2026-12-19）
+
+证据在 `outputs/0.45.0-validation/`。开始前核对 0.44.0 回执、分支、标签与远端队列，见 `preflight.txt`。最终包为 0.45.0（47），实机操作见 `ui-tested.txt`。独立原件在 `originals/`，编辑结果在 `final/`。
+
+- **原版对照。** Computer Use 绑定 Typora 1.9.4 / 7260，关闭信息窗后核对独立样稿路径。实测反向选中含链接、粗体的两段，分别复制为 Markdown 和纯文本。单个列表项文字复制不带前缀，跨项保留列表。第二项起点退格使该项独立，引用首段退出、后续段落合并。撤销后样稿与原件逐字节相同，见 `typora.txt`。
+- **复现与修复。** `baseline.log`、`more.log` 记录列表退格合入上项、引用首段退格无效、列表剪贴板编号重置、任务前缀跳到上一项、方向键卡在原位输入框，以及有未保存修改时跨行撤销将 LF 改为 CRLF。`extra-before.log` 记录相同文字不同行尾删除错位及开启简写后粘贴的字面标记在重开时生效。
+- **自动回归。** JS 189/189，十四组实际前端与桥替身、组合输入专项通过，见 `regression-BfKTvNio/` 和 `regress.log`。包括两种方向的长选区活动端、跨列表和引用粘贴、子列表、任务、撤销重做和重开。Chromium 组合输入接口覆盖反向选区取消、快速重输、提交、关闭与切换拦截、混合换行稿先编辑再跨行提交与撤销。原生回归沿用 0.44 的范围，含历史、恢复、附件、冲突、批量回滚、写作偏好与链接检查，见 `native.log`。
+- **解压实机。** 按完整路径及 Web 资源 URL 核对应用。反向选区调用“复制为纯文本”，回贴源码核实两段文字和链接显示文本。多项 ⇧⌘V 保留两条字面连字符，保存重开确认。含空段的列表粘贴被拒绝，原文未变。实测复制为 Markdown 保留第 6、7 项，退格移出第 6 项后下一项仍编号 7。复测引用拆合、任务行前缀和从粗体末尾退出后接着输入。
+- **字节验收。** 带 BOM 的 CRLF、LF、CR 混合文稿先键入 z，跨行粘贴中文，撤销、重做、撤销并保存，只有 z 为新增字节。三行相同的 x 删除第一行、撤销、重做，确认余下两处分隔符为 LF 和 CR。`check-final.py` 核对六份样稿、原件摘要、严格签名和解压的 67 个文件与 ZIP 内容。
+- **验收边界。** WebKit 辅助功能树报告的选中文字有时在端点少字或多出空白，测试另以回贴结果、实际源码和磁盘文件核对。系统自动按键在两种模式均生成拉丁字母，无法据此确认系统拼音候选。真实候选跨段取消与源码重输仍待补测。
 
 ## 0.44.0 行内标记编辑与 Markdown 简写（2026-12-18）
 

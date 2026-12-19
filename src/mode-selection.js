@@ -6,7 +6,7 @@ import { decodeString } from 'micromark-util-decode-string';
 // Pair source-positioned AST blocks with actual editor blocks. Unsupported
 // structures return null rather than locating repeated text by a global search.
 export function createSelectionMap(markdown, ast, doc) {
-  const blocks = [], rich = [], pairs = [], spans = [];
+  const blocks = [], rich = [], pairs = [], spans = [], prefixes = [];
   function collect(node) {
     if (node.type === 'html' && parseSizedImage(node.value)) { blocks.push({ type: 'paragraph', children: [node], position: node.position }); return; }
     if (['paragraph', 'heading', 'tableCell', 'code', 'yaml', 'math'].includes(node.type)) blocks.push(node);
@@ -110,6 +110,13 @@ export function createSelectionMap(markdown, ast, doc) {
       }
     }
     if (output.map(char => char.value).join('') !== target.text) return null;
+    // The list/quote prefix and leading inline delimiters have no rendered
+    // width. Their source positions belong to this line, never the previous one.
+    if (block.type === 'paragraph' || block.type === 'heading') {
+      const first = output[0]?.from ?? emptyOffset;
+      const line = markdown.lastIndexOf('\n', Math.max(0, emptyOffset - 1)) + 1;
+      if (line < first) prefixes.push({ line, first, pos: target.pos + 1, end: target.pos + 1 + output.length });
+    }
     if (!output.length) pairs.push({ source: emptyOffset, rich: target.pos + 1 });
     output.forEach((char, i) => {
       pairs.push({ source: char.from, rich: target.pos + 1 + i });
@@ -143,7 +150,10 @@ export function createSelectionMap(markdown, ast, doc) {
         : span.from <= from && span.to >= to);
     },
     toSource: (position, bias = 1) => translate(position, 'rich', 'source', bias),
-    toRich: (offset, bias = 1) => translate(offset, 'source', 'rich', bias),
+    toRich(offset, bias = 1) {
+      const prefix = prefixes.find(item => item.line <= offset && offset < item.first);
+      return prefix?.pos ?? translate(offset, 'source', 'rich', bias);
+    },
     toSourceSelection({ anchor, head }, wrap = false) {
       if (anchor === head) return selection(anchor, head, this.toSource);
       const from = Math.min(anchor, head), to = Math.max(anchor, head);
@@ -153,6 +163,8 @@ export function createSelectionMap(markdown, ast, doc) {
         if (span.from === from && (span.to < to || (wrap && span.to === to))) start = Math.min(start, span.start);
         if (span.to === to && (span.from > from || (wrap && span.from === from))) end = Math.max(end, span.end);
       }
+      const prefix = prefixes.find(item => item.pos === from && to > item.end);
+      if (prefix) start = prefix.line;
       return anchor < head ? { anchor: start, head: end } : { anchor: end, head: start };
     },
     toRichSelection(anchor, head) { return selection(anchor, head, this.toRich); }

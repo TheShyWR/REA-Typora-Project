@@ -1,5 +1,5 @@
 import { shorthandTokens, styleTags } from './inline-styles.js';
-import { Plugin, PluginKey } from '@milkdown/kit/prose/state';
+import { Plugin, PluginKey, TextSelection } from '@milkdown/kit/prose/state';
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
 
 const key = new PluginKey('rea-inline-markers');
@@ -43,6 +43,13 @@ export function showInlineField(view, span, field) {
   else view.focus();
 }
 
+export function leaveInlineEdge(view, pos) {
+  const { doc, tr } = view.state, edge = doc.resolve(pos);
+  const shared = (edge.nodeBefore?.marks ?? []).filter(mark => mark.isInSet(edge.nodeAfter?.marks ?? []));
+  view.dispatch(tr.setSelection(TextSelection.create(doc, pos)).setStoredMarks(shared)
+    .setMeta(key, 'outside').setMeta('addToHistory', false).scrollIntoView());
+}
+
 function ranges(state, mapFor) {
   const active = activeMarkRanges(state);
   if (!active.length) return [];
@@ -73,7 +80,8 @@ export function inlineMarkers(edit, mapFor) {
     key,
     state: {
       init: () => false,
-      apply: (tr, focused) => tr.getMeta(key) ?? focused
+      apply: (tr, focused) => tr.getMeta(key) ??
+        (focused === 'outside' && (tr.selectionSet || tr.docChanged) ? true : focused)
     },
     appendTransaction(transactions, previous, state) {
       // At a closed link edge, label-only styles must end along with the URL.
@@ -88,7 +96,7 @@ export function inlineMarkers(edit, mapFor) {
     props: {
       decorations(state) {
         const current = key.getState(state);
-        if (!current) return null;
+        if (!current || current === 'outside') return null;
         if (current.field) {
           const { from, to, field } = current;
           return DecorationSet.create(state.doc, [

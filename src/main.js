@@ -7,6 +7,7 @@ import { showLinkEditor, linkAt, splitAddress, headingTargets } from './document
 import { extensionPreviews, waitForDiagrams } from './diagram-preview.js';
 import { capturePosition } from './window-position.js';
 import { createSelectionMap } from './mode-selection.js';
+import { clippedBlocks, literalContent, plainSelection, structuredPaste } from './selection-clipboard.js';
 import { currentCodeBlock, editCode, insertSizedTable, inOneTable } from './block-tools.js';
 import { selectedRect } from '@milkdown/kit/prose/tables';
 import { runFormatting } from './formatting.js';
@@ -16,11 +17,12 @@ import { trailingConfig } from '@milkdown/kit/plugin/trailing';
 import { Slice, Fragment } from '@milkdown/kit/prose/model';
 import { inlineLinkSpec, inlineStyleHandlers, inlineStyleMarks, inlineStyleRemark, maskInlineStyleTags, parseInlineStyles, parseShorthands } from './inline-styles.js';
 import { remarkGFMPlugin, strikethroughInputRule } from '@milkdown/kit/preset/gfm';
-import { inlineMarkers, markerKey, showInlineField } from './inline-markers.js';
+import { inlineMarkers, leaveInlineEdge, markerKey, showInlineField } from './inline-markers.js';
 import { createWritingSettings, defaultWritingSettings } from './writing-settings.js';
 import { typewriterPlugin, sourceTypewriter } from './typewriter.js';
 import { Crepe } from '@milkdown/crepe';
 import { parserCtx, serializerCtx, editorViewCtx, editorViewOptionsCtx, remarkCtx, remarkStringifyOptionsCtx } from '@milkdown/kit/core';
+import { sourceEndings } from './source-endings.js';
 import { sourceLineRange } from './source-scroll.js';
 import { sourceHeadings, revealSourceHeading } from './outline.js';
 import { createFileTree } from './file-tree.js';
@@ -58,7 +60,7 @@ protection.style.cssText = 'padding:12px 20px;background:#fff0ce;color:#654300;f
 protection.hidden = true; $('editor').before(protection);
 let originalRichState, editorRaw, imageToken, importing = false, composing = false, sourceSearchIndex = 0;
 let regexResult, regexWorker, regexTimer, regexAfterReplace;
-let sourceLineEnding = '\n';
+let restoreEndings = sourceEndings('');
 let syntax = defaultWritingSettings, inlineDraft, mapped;
 let documentRevision = 0, positionFrame = 0, outlineTimer = 0;
 let currentPath, workspacePath, pendingFilesChange = false, checkingFiles = false;
@@ -301,7 +303,7 @@ async function load(doc) {
   documentRevision++; currentPath = doc.path; $('external-change').hidden = true;
   fileTree.setActive(doc.path);
   loading = true; imageToken = doc.path || doc.duplicate ? doc.imageToken : undefined; raw = doc.text; saved = doc.duplicate ? null : doc.savedText ?? doc.text; name = doc.name;
-  sourceLineEnding = raw.match(/\r\n|[\r\n]/)?.[0] || '\n';
+  restoreEndings = sourceEndings(raw);
   const protectedSource = checkProtection();
   // Every newly opened document starts with a separate undo history.
   crepe.editor.action(replaceAll('', true));
@@ -470,6 +472,14 @@ function editInlineSpan(range, side, key) {
       if (composing || event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') { event.preventDefault(); close(); }
       if (event.key === 'Enter' || event.key === 'Tab') { event.preventDefault(); apply(); }
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || field.selectionStart !== field.selectionEnd) return;
+      const left = event.key === 'ArrowLeft' && !field.selectionStart;
+      const right = event.key === 'ArrowRight' && field.selectionEnd === field.value.length;
+      if (left || right) {
+        event.preventDefault();
+        const edge = field.value === fragment ? (left ? span.from : span.to) : null;
+        if (apply()) leaveInlineEdge(view, edge ?? view.state.selection.head);
+      }
     };
     api?.referenceEditing?.(true);
     showInlineField(view, span, field);
@@ -530,7 +540,7 @@ async function toggleSource() {
   if (sourceMode) {
     source.focus();
     if (selection) {
-      revealSourceHeading(source, Math.min(selection.anchor, selection.head), Math.max(selection.anchor, selection.head));
+      revealSourceHeading(source, selection.head, selection.head);
       source.setSelectionRange(Math.min(selection.anchor, selection.head), Math.max(selection.anchor, selection.head), selection.anchor > selection.head ? 'backward' : 'forward');
     }
   } else {
@@ -545,35 +555,17 @@ async function toggleSource() {
   if (!selection) $('status').textContent = '已切换模式；此文档的精确光标映射暂不可用';
   return true;
 }
-function sourceText() {
-  const value = $('source').value;
-  if (!raw.includes('\r') && sourceLineEnding === '\n') return value;
-  // A textarea exposes LF for every line separator. A same-line replacement
-  // (including native undo/redo) must keep each original separator.
-  let endings = raw.match(/\r\n|[\r\n]/g) || [];
-  const count = value.match(/\n/g)?.length || 0;
-  if (count !== endings.length) {
-    if (value === saved?.replace(/\r\n?/g, '\n')) return saved;
-    // Keep separators in the unchanged suffix when a manual edit adds or
-    // removes lines before it. Compare textarea coordinates, not byte offsets.
-    const before = raw.replace(/\r\n?/g, '\n');
-    let left = 0, right = 0;
-    const shared = Math.min(before.length, value.length);
-    while (left < shared && before[left] === value[left]) left++;
-    while (right < shared - left && before.at(-1 - right) === value.at(-1 - right)) right++;
-    const suffixLines = value.slice(value.length - right).match(/\n/g)?.length || 0;
-    const split = endings.length - suffixLines;
-    if (count < endings.length) endings.splice(split + count - endings.length, endings.length - count);
-    else {
-      const suffix = endings.splice(split);
-      while (endings.length < count - suffixLines) endings.push(sourceLineEnding);
-      endings = endings.concat(suffix);
-    }
-  }
-  let line = 0;
-  return value.replace(/\n/g, () => endings[line++]);
+function sourceText(inputType) {
+  const { value, selectionEnd } = $('source');
+  const text = restoreEndings(raw, value, inputType, selectionEnd);
+  return text !== saved && saved?.includes('\r') && value === saved.replace(/\r\n?/g, '\n') ? saved : text;
 }
-$('source').addEventListener('input', () => { raw = sourceText(); refresh(true, true); });
+$('source').addEventListener('input', event => {
+  // Candidate text and the temporary deletion of a selection are not edits
+  // to the separator history. Record the final replacement once on commit.
+  if (composition?.value !== undefined) return;
+  raw = sourceText(event.inputType); refresh(true, true);
+});
 $('source').addEventListener('keydown', event => {
   if (!busy && !composing && !loading && !importing) sourceKey($('source'), event, syntax);
 });
@@ -627,7 +619,7 @@ async function action(kind, file) {
   if ($('preferences').open && !['preferences', 'closePreferences', 'resetPreferences'].includes(kind)) return;
   if (importing) { $('status').textContent = '图片正在导入，请稍后再操作'; return; }
   if (busy) return;
-  if (composing && (kind.startsWith('palette-') || kind.startsWith('zoom') || ['theme','themeSystem','focus','importTheme','exportTheme'].includes(kind) || kind.startsWith('extension') || kind.startsWith('format') || ['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','attachmentFolder','documentHistory','replaceWorkspace','imageSize','copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'duplicate', 'importDocument', 'html', 'htmlPlain', 'odt', 'rtf', 'epub', 'png', 'docx', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
+  if (composing && (kind.startsWith('palette-') || kind.startsWith('zoom') || ['theme','themeSystem','focus','importTheme','exportTheme'].includes(kind) || kind.startsWith('extension') || kind.startsWith('format') || ['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','attachmentFolder','documentHistory','replaceWorkspace','imageSize','copyPlain','copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'duplicate', 'importDocument', 'html', 'htmlPlain', 'odt', 'rtf', 'epub', 'png', 'docx', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
     $('status').textContent = '请先完成当前输入法候选字，再执行操作'; return;
   }
   if (['quickOpen','locateSearch','locateHeading','editLink','openLink','copyLink'].includes(kind) && (loading || composing)) return;
@@ -773,25 +765,32 @@ async function action(kind, file) {
       }
       if (!crepe.editor.action(ctx => runFormatting(view, kind, ctx, syntax))) $('status').textContent = '当前选区不适用此格式操作';
     }
-    else if (kind === 'copyMarkdown') {
+    else if (kind === 'copyMarkdown' || kind === 'copyPlain') {
       const view = editorView(), source = $('source');
-      if (sourceMode) await api.copyMarkdown(source.value.slice(source.selectionStart, source.selectionEnd));
-      else {
-        if (view.state.selection.empty) { $('status').textContent = '请先选择要复制的文字'; return; }
-        const slice = view.state.selection.content();
-        const doc = view.state.schema.topNodeType.createAndFill(null, slice.content);
-        if (!doc) throw new Error('当前选区无法转换为 Markdown');
-        await api.copyMarkdown(crepe.editor.action(ctx => ctx.get(serializerCtx)(doc)));
+      const plain = kind === 'copyPlain';
+      if (sourceMode) {
+        if (source.selectionStart === source.selectionEnd) { $('status').textContent = '请先选择要复制的文字'; return; }
+        await api.copyMarkdown(source.value.slice(source.selectionStart, source.selectionEnd));
       }
-      $('status').textContent = '已复制 Markdown';
+      else {
+        const { selection, schema } = view.state;
+        if (selection.empty) { $('status').textContent = '请先选择要复制的文字'; return; }
+        const content = selection.$from.depth > 1 ? clippedBlocks(selection) : selection.content().content;
+        const doc = schema.topNodeType.createAndFill(null, content);
+        if (!doc) throw new Error('当前选区无法转换为 Markdown');
+        const value = plain ? plainSelection(doc) : crepe.editor.action(ctx => ctx.get(serializerCtx)(doc));
+        if (!value) throw new Error('当前选区没有可复制的文字');
+        await api.copyMarkdown(value);
+      }
+      $('status').textContent = plain ? '已复制纯文本' : '已复制 Markdown';
     }
     else if (kind === 'pastePlain') {
       const source = $('source'), view = editorView(), before = raw;
-      const selection = sourceMode ? [source.selectionStart, source.selectionEnd] : view.state.selection;
+      const selection = sourceMode ? [source.selectionStart, source.selectionEnd, source.selectionDirection] : view.state.selection;
       const text = await api.plainText();
       if (!text) { $('status').textContent = '剪贴板中没有文本'; return; }
       if (composing || view.composing || raw !== before || (sourceMode
-        ? selection[0] !== source.selectionStart || selection[1] !== source.selectionEnd
+        ? selection[0] !== source.selectionStart || selection[1] !== source.selectionEnd || selection[2] !== source.selectionDirection
         : !selection.eq(view.state.selection))) {
         $('status').textContent = '内容或选区已改变，请重新粘贴'; return;
       }
@@ -800,11 +799,16 @@ async function action(kind, file) {
         if (!document.execCommand('insertText', false, text.replace(/\r\n?/g, '\n'))) throw new Error('纯文本粘贴未执行，请在源码编辑区重试');
       } else {
         const normalized = text.replace(/\r\n?/g, '\n');
-        let tr = view.state.tr;
-        if (tr.selection.$from.parent.type.spec.code) tr.insertText(normalized);
+        const { state } = view;
+        const literal = value => /[~^]|==/.test(value) ? literalContent(state.schema, value, syntax)
+          : value ? Fragment.from(state.schema.text(value)) : Fragment.empty;
+        let tr = (state.selection.$from.depth > 1 || state.selection.$to.depth > 1) ? structuredPaste(state, normalized, literal) : null;
+        if (tr) {
+          if (protectionReason(richSource(tr.doc))) throw Error('此处的粘贴无法原样保存，请在源码中粘贴');
+        } else if (state.selection.$from.parent.type.spec.code) tr = state.tr.insertText(normalized);
         else {
-          const nodes = normalized.split('\n').map(line => view.state.schema.nodes.paragraph.create(null, line ? view.state.schema.text(line) : null));
-          tr.replaceSelection(new Slice(Fragment.from(nodes), 1, 1));
+          const nodes = normalized.split('\n').map(line => state.schema.nodes.paragraph.create(null, literal(line)));
+          tr = state.tr.replaceSelection(new Slice(Fragment.from(nodes), 1, 1));
         }
         view.dispatch(closeHistory(tr).scrollIntoView());
         view.dispatch(closeHistory(view.state.tr).setMeta('addToHistory', false));
@@ -1154,6 +1158,7 @@ document.addEventListener('compositionend', event => {
         raw = before.raw;
       }
     }
+    if (before.value !== undefined && documentRevision === before.revision) raw = sourceText();
     composition = null; composing = false;
     refresh();
     if (pendingFilesChange) void checkFiles();

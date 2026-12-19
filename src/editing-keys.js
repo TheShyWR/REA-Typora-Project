@@ -1,5 +1,6 @@
 import { AllSelection, TextSelection } from '@milkdown/kit/prose/state';
-import { splitListItem } from '@milkdown/kit/prose/schema-list';
+import { liftListItem, splitListItem } from '@milkdown/kit/prose/schema-list';
+import { lift } from '@milkdown/kit/prose/commands';
 import { closeHistory } from '@milkdown/kit/prose/history';
 import { shorthandTokens } from './inline-styles.js';
 
@@ -67,6 +68,25 @@ export function richKey(view, event, syntax = {}) {
   if (!(selection instanceof TextSelection)) return false;
   const { $from, $to, from, to, anchor, head, empty } = selection;
   if (!$from.sameParent($to) || $from.parent.type.spec.code) return false;
+  if (event.key === 'Backspace' && !event.shiftKey && empty && !$from.parentOffset &&
+      $from.depth > 1 && !$from.index(-1) && $from.parent.type === state.schema.nodes.paragraph) {
+    const container = $from.node(-1);
+    if (container.type === state.schema.nodes.blockquote) return lift(state, tr => commit(view, tr));
+    if (container.type === state.schema.nodes.list_item) {
+      const list = $from.node(-2), next = $from.index(-2) + 1;
+      return liftListItem(container.type)(state, tr => {
+        // Lifting a middle item splits the original ordered list. Preserve
+        // the number of the first untouched item in the trailing half.
+        if (list.type === state.schema.nodes.ordered_list && next < list.childCount &&
+            tr.selection.$from.depth < $from.depth - 1) {
+          const pos = tr.mapping.map($from.after(-1), 1) - 1;
+          const tail = tr.doc.nodeAt(pos);
+          if (tail?.type === list.type) tr.setNodeMarkup(pos, null, { ...tail.attrs, order: list.attrs.order + next });
+        }
+        commit(view, tr);
+      });
+    }
+  }
   if (event.key === 'Enter' && !event.shiftKey && empty && $from.depth >= 2 && $from.parent.content.size &&
       ($from.parentOffset === 0 || from === $from.end()) &&
       $from.node(-1).type === state.schema.nodes.list_item && $from.node(-1).attrs.checked === true) {
