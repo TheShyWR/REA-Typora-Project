@@ -1,3 +1,4 @@
+import { indentCodeLines, safeFence } from './fenced-code.js';
 import { Selection, TextSelection, NodeSelection } from '@milkdown/kit/prose/state';
 import { addRowWithAlignment, createTable } from '@milkdown/kit/preset/gfm';
 import { findTable, isInTable, selectedRect, moveTableRow, moveTableColumn } from '@milkdown/kit/prose/tables';
@@ -60,35 +61,33 @@ export function indentCode(whole, remove) {
     const block = currentCodeBlock(state);
     if (!block) return false;
     const { node, pos } = block, start = pos + 1, text = node.textContent;
-    const { from, to, empty } = state.selection;
-    const lines = text.split('\n');
-    let offset = 0, anchor = state.selection.anchor, head = state.selection.head;
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i], at = start + offset;
-      offset += line.length + 1;
-      // A selection ending at column zero excludes that last line.
-      if (!whole && (at + line.length < from || (empty ? at > to : at >= to))) continue;
-      const cut = remove ? /^(?:\t| {1,4})/.exec(line)?.[0].length ?? 0 : 0;
-      const prefix = !remove && (line.length || (!whole && empty)) ? '    ' : '';
-      lines[i] = prefix + line.slice(cut);
-      const shift = pos => pos < at ? 0 : prefix.length - Math.min(pos - at, cut);
-      anchor += shift(state.selection.anchor);
-      head += shift(state.selection.head);
-    }
-    const body = lines.join('\n');
+    const { from, to, anchor, head } = state.selection;
+    const result = indentCodeLines({ body: text, bodyStart: start, bodyEnd: start + text.length }, from, to, whole, remove);
+    const body = result.value;
     if (body === text) return false;
     const tr = state.tr.insertText(body, start, start + text.length);
-    tr.setSelection(state.selection.node ? NodeSelection.create(tr.doc, pos) : TextSelection.create(tr.doc, anchor, head));
+    tr.setSelection(state.selection.node ? NodeSelection.create(tr.doc, pos) : TextSelection.create(tr.doc, anchor > head ? result.end : result.start, anchor > head ? result.start : result.end));
     dispatch?.(tr.scrollIntoView()); return true;
   };
 }
 
-export function editCode(state, language, body) {
+export function editCode(state, language, body, marker, meta) {
   const block = currentCodeBlock(state);
   if (!block) throw Error('请先将光标放在代码块中');
   if (/\s/u.test(language)) throw Error('语言标记须为单个名称，例如 js、c++ 或 objective-c');
   const { node, pos } = block;
-  const updated = node.type.create({ ...node.attrs, language }, body ? state.schema.text(body) : null, node.marks);
+  const attrs = { ...node.attrs, language };
+  if (attrs.fence) {
+    const char = marker || attrs.fence[0];
+    attrs.meta = meta ?? attrs.meta;
+    if (!language && attrs.meta) throw Error('请先填写语言，或移除附加信息');
+    if (/[\r\n]/.test(attrs.meta) || (char === '`' && (language + attrs.meta).includes('`'))) {
+      throw Error('反引号围栏的信息行不能包含反引号或换行');
+    }
+    if (char === '~' && language.startsWith('~') && !attrs.gap) attrs.gap = ' ';
+    attrs.fence = safeFence(char.repeat(attrs.fence.length), body);
+  }
+  const updated = node.type.create(attrs, body ? state.schema.text(body) : null, node.marks);
   if (updated.eq(node)) return null;
   const tr = state.tr.replaceWith(pos, pos + node.nodeSize, updated);
   const caret = Math.max(pos + 1, Math.min(state.selection.from, pos + 1 + body.length));

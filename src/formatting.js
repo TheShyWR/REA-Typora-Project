@@ -1,4 +1,4 @@
-import { addRowAfter, addColumnAfter, addColumnBefore, deleteRow, deleteColumn, deleteTable } from '@milkdown/kit/prose/tables';
+import { addRowAfter, addColumnAfter, addColumnBefore, deleteRow, deleteColumn, deleteTable, selectedRect } from '@milkdown/kit/prose/tables';
 import { addBodyRow, moveTableLine, indentCode } from './block-tools.js';
 import { setBlockType, toggleMark, wrapIn, lift } from '@milkdown/kit/prose/commands';
 import { wrapInList, sinkListItem, liftListItem } from '@milkdown/kit/prose/schema-list';
@@ -10,10 +10,10 @@ function alignTableColumn(alignment) {
     let depth = $from.depth;
     while (depth > 0 && $from.node(depth).type.name !== 'table') depth--;
     if (!depth) return false;
-    const table = $from.node(depth), column = $from.index(depth + 1), tr = state.tr;
+    const { table, left, right } = selectedRect(state), tr = state.tr;
     table.forEach((row, rowOffset) => {
       row.forEach((cell, cellOffset, index) => {
-        if (index === column) tr.setNodeMarkup($from.start(depth) + rowOffset + 1 + cellOffset, undefined, { ...cell.attrs, alignment });
+        if (index >= left && index < right) tr.setNodeMarkup($from.start(depth) + rowOffset + 1 + cellOffset, undefined, { ...cell.attrs, alignment });
       });
     });
     dispatch?.(tr); return true;

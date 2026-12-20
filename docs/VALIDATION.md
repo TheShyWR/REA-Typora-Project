@@ -2,7 +2,7 @@
 
 ## 验证入口
 
-当前版本为 0.45.0。以下按版本记录实际执行的验收。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
+当前版本为 0.46.0。以下按版本记录实际执行的验收。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
 
 本机持久验证目录：`/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w`。测试脚本和样例留在该目录的 `outputs/0.*-validation/`，不放回源码仓库。仓库没有 `npm test`。
 
@@ -13,27 +13,37 @@ cd /Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w
 node --test outputs/0.*-validation/*.test.mjs
 ```
 
-以下命令从仓库根运行。浏览器测试读取当前 `dist/`，修改前端后先用 `npm run build:mac` 更新构建。只复核已归档的 0.45.0 时，设置 `evidence` 后运行最后一条即可，无需重新打包。
+以下命令从仓库根运行。浏览器测试读取当前 `dist/`，修改前端后先用 `npm run build:mac` 更新构建。只复核已归档的 0.46.0 时，设置 `evidence` 后运行最后一条即可，无需重新打包。
 
 ```sh
-evidence=/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w/outputs/0.45.0-validation
+evidence=/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w/outputs/0.46.0-validation
 zsh "$evidence/native.zsh"
 zsh "$evidence/regress.zsh"
+node "$evidence/fence-compat.mjs"
 python3 "$evidence/check-final.py"
 ```
 
-原生回归串联历史夹具、0.39 的写作偏好、0.40 的会话、0.41 的导航、0.42 的改名、0.43 的链接及 0.44 的简写偏好检查，真实转换依赖 0.27.0 目录下留存的 Pandoc。浏览器脚本包含上述 JS 测试、十四组实际前端与原生桥替身回归，以及 0.38 的取消与快速重输、0.44 的原位输入专项。`check-final.py` 检查该版归档应用、原件、编辑结果、有序列表和混合行尾，公开下载比对另见[发布流程](RELEASING.md)。
+原生回归串联历史夹具、0.39 的写作偏好、0.40 的会话、0.41 的导航、0.42 的改名、0.43 的链接及 0.44 的简写偏好检查，真实转换依赖 0.27.0 目录下留存的 Pandoc。浏览器脚本包含上述 JS 测试、十五组实际前端与原生桥替身回归，以及 0.38 的取消与快速重输、0.44 的原位输入专项。`check-final.py` 检查该版归档应用、原件、编辑结果、混合行尾和本版样稿，公开下载比对另见[发布流程](RELEASING.md)。
 
 选区和输入基线可先从仓库外的 `outputs/` 运行以下测试，覆盖标记显隐、源码选区、原有 HTML 样式、按键及链接。完整验收仍需运行全套回归。新版本沿用此前的浏览器和原生入口，新增测试写入新目录，避免覆盖旧证据。
 
 ```sh
 cd /Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w/outputs
-node --test 0.24.0-validation/markers.test.mjs 0.24.0-validation/mode-selection.test.mjs 0.31.0-validation/inline-styles.test.mjs 0.38.0-validation/keys.test.mjs 0.43.0-validation/links.test.mjs 0.44.0-validation/inline.test.mjs 0.45.0-validation/endings.test.mjs
+node --test 0.24.0-validation/markers.test.mjs 0.24.0-validation/mode-selection.test.mjs 0.31.0-validation/inline-styles.test.mjs 0.38.0-validation/keys.test.mjs 0.43.0-validation/links.test.mjs 0.44.0-validation/inline.test.mjs 0.45.0-validation/endings.test.mjs 0.46.0-validation/grid.test.mjs
 ```
 
-实机验收先发现当前会话的 Computer Use 接口并读取工具说明。0.45.0 使用 `cua_repl` 和 `cua.getApp(完整路径)`。新会话、内核重置或换包后，重新绑定目标并验证一次可撤回的界面操作。核对解压 app 路径及辅助功能树里的 Web 资源 URL，避免同名旧进程干扰。分别记录浏览器替身、原生测试和最终包实机结果。对照 Typora 时若出现信息窗口，可点正常的“关闭”按钮后重新核对当前文档，再继续原定步骤。若无法恢复操作，记录实际提示并及时告知用户，不改授权设置。
+实机验收先发现当前会话的 Computer Use 接口并读取工具说明。0.46.0 使用 `cua_repl` 和 `cua.getApp(完整路径)`。新会话、内核重置或换包后，重新绑定目标并验证一次可撤回的界面操作。核对解压 app 路径及辅助功能树里的 Web 资源 URL，避免同名旧进程干扰。分别记录浏览器替身、原生测试和最终包实机结果。对照 Typora 时若出现信息窗口，可点正常的“关闭”按钮后重新核对当前文档，再继续原定步骤。若无法恢复操作，记录实际提示并及时告知用户，不改授权设置。
 
-把可重跑脚本、夹具、失败记录、解压包及公开回下载凭证及时放入本版持久目录。0.45.0 的最终包在 `release-package/`，发布回执在 `public/publication-receipt.json`，归档文件可用同目录下的 `check-final.py` 复核。更早的暂停说明记录当时状态。
+把可重跑脚本、夹具、失败记录、解压包及公开回下载凭证及时放入本版持久目录。0.46.0 的最终包在 `release-package/`，发布回执在 `public/publication-receipt.json`，归档文件可用同目录下的 `check-final.py` 复核。更早的暂停说明记录当时状态。
+
+## 0.46.0 表格矩形编辑与代码围栏（2026-12-20）
+
+证据在 `outputs/0.46.0-validation/`，详见 `ui-tested.txt`、`check-final.py`、`native.log` 和 `regress-final.log`。
+
+- **原版对照。** 本机 Typora 1.9.4 / 7260，关闭信息窗后核实独立样稿。单格粘贴制表文本仍在一格，⇧回车写入 `<br />`，回车选中下一行同列，末格 Tab 新增行。实测列对齐、表格源码菜单、代码选区缩进和撤销。原版拖选调用未取得窗口，未将原版矩形粘贴列为实测通过，见 `typora.txt`。
+- **复现及修复。** 见 `baseline.log`、`probe1.log`、`b33-first.log`、`front-pdh5RhUp`、`shortcut-before.log` 及 `first-package/`。修复回车跳到表外、末格 Tab 不新增行、单格换行丢失、围栏配置被覆盖和反向拖选被延迟选择覆盖。首包实机发现 CodeMirror 抢占 ⌘/ 产生行注释，补回归后重新构建与打包。
+- **自动回归。** JS 195/195，十五组实际前端与桥接替身及组合输入专项通过，见 `regression-QCg7WnkE/`。覆盖反向拖选、Shift 点击、跨模式恢复、单值填充、矩形尺寸拒绝、带引号 TSV、表格边缘扩展、非法标签、过期粘贴、源码改写与围栏冲突。另以 `fence-compat.mjs` 复测原有公式与 Mermaid 预览和保存。原生文件、恢复、历史、附件、冲突、偏好和链接回归通过。
+- **实机与字节。** 通过 Computer Use 核对解压应用完整路径。首包实测粘贴扩表、清空、对齐、换行和导航，源码反向缩进、复制回贴和表格格式化，正文含四个反引号时围栏加长到五个。最终包 0.46.0（48）复测键盘矩形粘贴与撤销、全表选择和 TSV 复制、代码焦点下 ⌘/、附加信息编辑撤销、格式化幂等及保存重开。六份样稿逐字节符合预期，含 BOM、混合 CRLF/LF/CR 和转义竖线。严格签名及 ZIP 中 67 个应用文件比对通过。
 
 ## 0.45.0 复杂选区与输入（2026-12-19）
 

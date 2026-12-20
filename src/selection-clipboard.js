@@ -31,7 +31,7 @@ export function clippedBlocks(selection) {
 export function plainSelection(node) {
   const name = node.type.name;
   if (node.isText) return node.text;
-  if (name === 'hardbreak') return '\n';
+  if (name === 'hardbreak' || name === 'cell_break') return '\n';
   if (name === 'image') return node.attrs.alt || node.attrs.src;
   if (name === 'math_inline') return node.attrs.value;
   if (name === 'footnote_reference') return '[^' + node.attrs.label + ']';

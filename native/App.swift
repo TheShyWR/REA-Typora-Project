@@ -177,10 +177,14 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
             ("上移当前行","formatTableUp",""),("下移当前行","formatTableDown",""),
             ("左移当前列","formatTableMoveLeft",""),("右移当前列","formatTableMoveRight",""),
             ("删除行","formatTableDeleteRow",""),("删除列","formatTableDeleteColumn",""),
+            ("选择当前行","formatTableSelectRow",""),("选择当前列","formatTableSelectColumn",""),("选择全部单元格","formatTableSelectAll",""),
+            ("选中列左对齐","formatTableLeft",""),("选中列居中","formatTableCenter",""),("选中列右对齐","formatTableRight",""),
+            ("复制单元格为 TSV","formatTableTSV",""),("粘贴矩形数据","formatTablePaste",""),("清空选中单元格","formatTableClear",""),
+            ("格式化表格源码","formatTableSource",""),
             ("复制表格 Markdown","formatTableCopy",""),("删除表格","formatTableDelete","")
         ])
         section("代码工具", [
-            ("编辑代码块…","formatCodeEdit",""),("复制代码块内容","formatCodeCopy",""),
+            ("编辑代码块…","formatCodeEdit",""),("复制代码块内容","formatCodeCopy",""),("复制含围栏的代码块","formatCodeFenceCopy",""),
             ("选中行增加缩进","formatCodeIndent",""),("选中行减少缩进","formatCodeOutdent",""),
             ("整块增加缩进","formatCodeIndentAll",""),("整块减少缩进","formatCodeOutdentAll","")
         ])

@@ -9,6 +9,9 @@ import { capturePosition } from './window-position.js';
 import { createSelectionMap } from './mode-selection.js';
 import { clippedBlocks, literalContent, plainSelection, structuredPaste } from './selection-clipboard.js';
 import { currentCodeBlock, editCode, insertSizedTable, inOneTable } from './block-tools.js';
+import { cellBreak, cellBreakRemark, fillCells, gridMarkdownDoc, gridText, parseGrid, pasteCellText, selectCells, startCellDrag, tableKey } from './table-grid.js';
+import { formatSourceTable } from './table-source.js';
+import { fenceHandler, fenceRemark, fenceSpec, indentCodeLines, sourceCode } from './fenced-code.js';
 import { selectedRect } from '@milkdown/kit/prose/tables';
 import { runFormatting } from './formatting.js';
 import { finishInline, richKey, sourceKey } from './editing-keys.js';
@@ -34,7 +37,7 @@ import { imageTransferPlan } from './image-transfer.js';
 import { importImageFiles } from './image-import.js';
 import { referenceDefinition, referenceImages, referenceLink } from './references.js';
 import { showReferencePanel } from './reference-panel.js';
-import { imageSchema, linkSchema, remarkInlineLinkPlugin } from '@milkdown/kit/preset/commonmark';
+import { codeBlockSchema, imageSchema, linkSchema, remarkInlineLinkPlugin } from '@milkdown/kit/preset/commonmark';
 import { focusDecorations } from './focus.js';
 import { markdownProtection } from './safety.js';
 import { frontMatterNode, frontMatterRemark, frontMatterGuard, validFrontMatter, frontMatterError } from './front-matter.js';
@@ -66,7 +69,7 @@ let documentRevision = 0, positionFrame = 0, outlineTimer = 0;
 let currentPath, workspacePath, pendingFilesChange = false, checkingFiles = false;
 let name = '未命名.md', raw = '# 开始写作\n\n让想法在这里生长。输入 **Markdown**，即时看到排版。\n\n## 一个安静的写作空间\n\n- 使用顶部按钮打开和保存文件\n- 输入 `/` 插入标题、表格或代码块\n- 在源码与排版视图之间自由切换\n\n> 好的文字，始于一个简单的念头。\n\n## 今天的计划\n\n- [ ] 记录灵感\n- [ ] 写下第一段\n- [ ] 整理成篇\n', saved = raw, sourceMode = false, loading = true, busy = false;
 const crepe = new Crepe({ root: '#editor', defaultValue: raw, featureConfigs: { [Crepe.Feature.CodeMirror]: { renderPreview: () => null } }, features: { [Crepe.Feature.Latex]: true, [Crepe.Feature.ImageBlock]: false } });
-crepe.editor.config(ctx => ctx.update(remarkStringifyOptionsCtx, options => ({ ...options, bullet: '-', listItemIndent: 'one', handlers: { ...options.handlers, ...inlineStyleHandlers, text: tocTextHandler } })));
+crepe.editor.config(ctx => ctx.update(remarkStringifyOptionsCtx, options => ({ ...options, bullet: '-', listItemIndent: 'one', handlers: { ...options.handlers, ...inlineStyleHandlers, code: fenceHandler, text: tocTextHandler } })));
 crepe.editor.config(ctx => {
   configureEmptyTasks(ctx);
   ctx.update(remarkGFMPlugin.options.key, options => ({ ...options, singleTilde: false }));
@@ -75,8 +78,17 @@ crepe.editor.config(ctx => {
     ...options, shouldAppend: (last, state) => !['bullet_list','ordered_list'].includes(last?.type.name) && options.shouldAppend(last, state)
   }));
   ctx.update(editorViewOptionsCtx, options => ({
-    ...options, handleKeyDown: (view, event) => !busy && !composing && !loading && !importing &&
-      (markerKey(view, event, selectionMap, editInlineSpan) || richKey(view, event, syntax)),
+    ...options, handlePaste: handleTablePaste,
+    handleDOMEvents: { ...options.handleDOMEvents, copy(view, event) {
+      if (!view.state.selection.$anchorCell || !event.clipboardData || composing) return false;
+      event.preventDefault();
+      event.clipboardData.setData('text/plain', gridText(view.state));
+      const { dom } = view.serializeForClipboard(view.state.selection.content());
+      event.clipboardData.setData('text/html', dom.innerHTML);
+      return true;
+    } },
+    handleKeyDown: (view, event) => !busy && !composing && !loading && !importing &&
+      (handleTableKey(view, event) || markerKey(view, event, selectionMap, editInlineSpan) || richKey(view, event, syntax)),
     handleTextInput: (view, from, to, text) => !busy && !composing && !loading && !importing &&
       finishInline(view, from, to, text, syntax, doc => {
         const value = richSource(doc);
@@ -121,6 +133,8 @@ crepe.editor.use($view(imageSchema.node, () => node => {
 }));
 crepe.editor.config(ctx => ctx.update(imageSchema.key, previous => context => sizedImageSpec(previous(context))));
 crepe.editor.config(ctx => ctx.update(linkSchema.key, previous => context => inlineLinkSpec(previous(context))));
+crepe.editor.use(codeBlockSchema.extendSchema(previous => ctx => fenceSpec(previous(ctx))));
+crepe.editor.use(fenceRemark).use(cellBreak).use(cellBreakRemark);
 crepe.editor.use(frontMatterRemark).use(frontMatterNode).use(sizedImageRemark).use(inlineStyleRemark(() => syntax)).use(inlineStyleMarks).use(emptyTasks);
 crepe.editor.use($prose(() => frontMatterGuard(message => { $('status').textContent = message; })));
 crepe.editor.use($prose(() => searchPlugin(renderSearch)));
@@ -528,11 +542,14 @@ async function toggleSource() {
         originalRichState = {doc:view.state.doc,text:raw}; editorRaw = raw;
       } finally { loading = false; }
     }
-    selection = selectionMap()?.toRichSelection(anchor, head);
+    const map = selectionMap();
+    const grid = map?.grid;
+    selection = grid && grid.anchor === anchor && grid.head === head ? grid.selection : map?.toRichSelection(anchor, head);
     bookmark = { anchor, head };
   } else {
     const map = selectionMap();
     selection = map?.richSelection === view.state.selection ? map.bookmark : map?.toSourceSelection(view.state.selection);
+    if (map) map.grid = view.state.selection.$anchorCell ? { ...selection, selection: view.state.selection } : null;
     if (source.value !== raw) source.value = raw;
   }
   sourceMode = !sourceMode;
@@ -545,7 +562,7 @@ async function toggleSource() {
     }
   } else {
     if (selection) {
-      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, selection.anchor, selection.head)).scrollIntoView().setMeta('addToHistory', false));
+      view.dispatch(view.state.tr.setSelection(selection.$anchorCell ? selection : TextSelection.create(view.state.doc, selection.anchor, selection.head)).scrollIntoView().setMeta('addToHistory', false));
       // Several offsets in a delimiter or link destination share one rich caret.
       // Reuse the exact source endpoints only while that selection is untouched.
       Object.assign(selectionMap(), { richSelection: view.state.selection, bookmark });
@@ -576,6 +593,78 @@ for (const kind of ['paste', 'drop']) $('source').addEventListener(kind, event =
     $('status').textContent = '请切换到排版模式粘贴或拖入图片，源码模式可使用顶部“图片”按钮';
   }
 });
+function applyTable(view, tr) {
+  if (!tr) return false;
+  if (tr.docChanged) {
+    // Reject any cell edit whose text, structure or alignment would be
+    // different after saving. Check just this table, including empty cells.
+    const table = selectedRect(tr).table;
+    const block = tr.doc.type.create(null, table);
+    const text = crepe.editor.action(ctx => ctx.get(serializerCtx)(block));
+    const parsed = crepe.editor.action(ctx => ctx.get(parserCtx)(text));
+    if (!parsed?.firstChild?.eq(table) || parsed.childCount !== 1 || protectionReason(text)) {
+      throw Error('表格无法原样写回，请检查首尾空白、标记或列数');
+    }
+    view.dispatch(closeHistory(tr).scrollIntoView());
+    view.dispatch(closeHistory(view.state.tr).setMeta('addToHistory', false));
+  } else view.dispatch(tr.setMeta('addToHistory', false).scrollIntoView());
+  return true;
+}
+
+function handleTableKey(view, event) {
+  if (!inOneTable(view.state)) return false;
+  try { return applyTable(view, tableKey(view.state, event)); }
+  catch (error) { $('status').textContent = error.message; return true; }
+}
+
+function pasteTable(view, text, rectangle) {
+  if (!rectangle && !view.state.selection.$from.sameParent(view.state.selection.$to)) throw Error('请先选择矩形单元格区域');
+  const tr = rectangle ? fillCells(view.state, parseGrid(text), syntax) : pasteCellText(view.state, text, syntax);
+  applyTable(view, tr);
+  view.focus();
+}
+
+function handleTablePaste(view, event) {
+  const data = event.clipboardData;
+  if (!data || data.files.length || !inOneTable(view.state)) return false;
+  const text = data.getData('text/plain');
+  const rectangle = !!view.state.selection.$anchorCell || /<table[\s>]/i.test(data.getData('text/html'));
+  if (!text || (!rectangle && (!/[\t\r\n]/.test(text) || data.getData('text/html')))) return false;
+  if (busy || composing || view.composing || loading || importing) return true;
+  try { pasteTable(view, text, rectangle); }
+  catch (error) { $('status').textContent = error.message; }
+  return true;
+}
+
+async function sourceBlockAction(kind) {
+  const field = $('source'), direction = field.selectionDirection;
+  const bom = field.value.startsWith('\uFEFF') ? 1 : 0;
+  const text = field.value.slice(bom);
+  const start = Math.max(0, field.selectionStart - bom), end = Math.max(0, field.selectionEnd - bom);
+  let edit;
+  if (kind === 'formatTableSource') {
+    edit = formatSourceTable(text, start, end, parseMoveSource);
+  } else {
+    const block = sourceCode(text, parseMoveSource(text), start, end);
+    if (kind === 'formatCodeCopy' || kind === 'formatCodeFenceCopy') {
+      await api.copyMarkdown(kind === 'formatCodeCopy' ? block.body : block.raw);
+      $('status').textContent = '已复制代码'; return;
+    }
+    edit = indentCodeLines(block, start, end, kind.endsWith('All'), kind.includes('Outdent'));
+    const next = text.slice(0, edit.from) + edit.value + text.slice(edit.to);
+    const checked = sourceCode(next, parseMoveSource(next), block.from, block.from);
+    if (checked.body !== edit.value || checked.to !== block.to + edit.value.length - block.body.length) {
+      throw Error('缩进会改变围栏范围，请先调整围栏长度');
+    }
+  }
+  field.focus();
+  if (text.slice(edit.from, edit.to) !== edit.value) {
+    field.setSelectionRange(bom + edit.from, bom + edit.to);
+    if (!document.execCommand('insertText', false, edit.value)) throw Error('未能修改源码');
+  }
+  field.setSelectionRange(bom + edit.start, bom + edit.end, direction);
+}
+
 function blockDialog(kind) {
   const view = editorView(), state = view.state, revision = documentRevision;
   const table = kind === 'formatTableInsert';
@@ -584,6 +673,8 @@ function blockDialog(kind) {
     const block = currentCodeBlock(state);
     if (!block) throw Error('请先将光标放在代码块中');
     $('block-language').value = block.node.attrs.language;
+    $('block-fence').value = block.node.attrs.fence[0];
+    $('block-meta').value = block.node.attrs.meta;
     $('block-body').value = block.node.textContent;
   }
   const form = dialog.querySelector('form'), error = dialog.querySelector('[role=status]');
@@ -594,7 +685,7 @@ function blockDialog(kind) {
     try {
       if (documentRevision !== revision || view.state.doc !== state.doc) throw Error('文档已变化，请重新打开');
       const tr = table ? crepe.editor.action(ctx => insertSizedTable(ctx, state, $('table-rows').valueAsNumber, $('table-columns').valueAsNumber))
-        : editCode(state, $('block-language').value.trim(), $('block-body').value);
+        : editCode(state, $('block-language').value.trim(), $('block-body').value, $('block-fence').value, $('block-meta').value.trim());
       if (tr && !table) {
         const block = tr.selection.$from.parent;
         const doc = state.schema.topNodeType.create(null, block);
@@ -743,6 +834,9 @@ async function action(kind, file) {
       if (sourceMode) { $('status').textContent = '请切换到排版模式插入扩展语法'; return; }
       if (!insertExtension(editorView(), kind)) $('status').textContent = '当前选区不适用此操作';
     }
+    else if ((kind === 'formatTableSource' || /^formatCode(?:FenceCopy|Copy|(?:In|Out)dent(?:All)?)$/.test(kind)) && sourceMode) {
+      await sourceBlockAction(kind);
+    }
     else if (kind.startsWith('format')) {
       if (sourceMode) { $('status').textContent = '请切换到排版模式使用格式命令'; return; }
       if (kind === 'formatEditMarkers') { editInlineSpan(); return; }
@@ -751,17 +845,39 @@ async function action(kind, file) {
       if (kind.startsWith('formatTable') && !inOneTable(view.state)) {
         $('status').textContent = '请在同一张表格内选择单元格'; return;
       }
-      if (kind === 'formatCodeCopy' || kind === 'formatTableCopy') {
+      if (kind === 'formatTableSource') {
+        if (await toggleSource()) await sourceBlockAction(kind);
+        return;
+      }
+      if (kind.startsWith('formatTableSelect')) {
+        applyTable(view, selectCells(view.state, kind.slice('formatTableSelect'.length)));
+        view.focus(); return;
+      }
+      if (kind === 'formatTableClear') {
+        applyTable(view, fillCells(view.state, [['']], syntax)); view.focus(); return;
+      }
+      if (kind === 'formatTableTSV') {
+        await api.copyMarkdown(gridText(view.state)); $('status').textContent = '已复制选中单元格'; return;
+      }
+      if (kind === 'formatCodeCopy' || kind === 'formatCodeFenceCopy' || kind === 'formatTableCopy') {
         let text;
-        if (kind === 'formatCodeCopy') {
+        if (kind !== 'formatTableCopy') {
           const block = currentCodeBlock(view.state);
           if (!block) throw Error('请先将光标放在代码块中');
-          text = block.node.textContent;
+          text = kind === 'formatCodeCopy' ? block.node.textContent :
+            crepe.editor.action(ctx => ctx.get(serializerCtx)(view.state.doc.type.create(null, block.node))).replace(/\n$/, '');
         } else {
           text = crepe.editor.action(ctx => ctx.get(serializerCtx)(view.state.schema.topNodeType.create(null, selectedRect(view.state).table)));
         }
         await api.copyMarkdown(text);
-        $('status').textContent = kind === 'formatCodeCopy' ? '已复制代码块正文' : '已复制表格 Markdown'; return;
+        $('status').textContent = kind === 'formatTableCopy' ? '已复制表格 Markdown' : '已复制代码'; return;
+      }
+      if (kind === 'formatTablePaste') {
+        const { doc, selection } = view.state;
+        const text = await api.plainText();
+        if (!text) throw Error('剪贴板中没有文本');
+        if (composing || view.composing || view.state.doc !== doc || !selection.eq(view.state.selection)) throw Error('内容或选区已改变，请重新粘贴');
+        pasteTable(view, text, true); return;
       }
       if (!crepe.editor.action(ctx => runFormatting(view, kind, ctx, syntax))) $('status').textContent = '当前选区不适用此格式操作';
     }
@@ -772,7 +888,10 @@ async function action(kind, file) {
         if (source.selectionStart === source.selectionEnd) { $('status').textContent = '请先选择要复制的文字'; return; }
         await api.copyMarkdown(source.value.slice(source.selectionStart, source.selectionEnd));
       }
-      else {
+      else if (view.state.selection.$anchorCell) {
+        const value = plain ? gridText(view.state) : crepe.editor.action(ctx => ctx.get(serializerCtx)(gridMarkdownDoc(view.state)));
+        await api.copyMarkdown(value);
+      } else {
         const { selection, schema } = view.state;
         if (selection.empty) { $('status').textContent = '请先选择要复制的文字'; return; }
         const content = selection.$from.depth > 1 ? clippedBlocks(selection) : selection.content().content;
@@ -798,6 +917,9 @@ async function action(kind, file) {
         $('source').focus();
         if (!document.execCommand('insertText', false, text.replace(/\r\n?/g, '\n'))) throw new Error('纯文本粘贴未执行，请在源码编辑区重试');
       } else {
+        if (selection.$anchorCell || (selection.$from.depth >= 4 && inOneTable(view.state))) {
+          pasteTable(view, text, !!selection.$anchorCell); return;
+        }
         const normalized = text.replace(/\r\n?/g, '\n');
         const { state } = view;
         const literal = value => /[~^]|==/.test(value) ? literalContent(state.schema, value, syntax)
@@ -1120,6 +1242,17 @@ function recordPosition() {
 }
 for (const event of ['selectionchange','select','scroll','keyup','pointerup','focusout']) document.addEventListener(event,recordPosition,true);
 const editorDOM = editorView().dom;
+// CodeMirror binds Cmd+/ to line comments. Keep the app's mode shortcut
+// consistent when the code editor receives the key before the menu does.
+editorDOM.addEventListener('keydown', event => {
+  if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
+      event.key !== '/' || !event.target.closest('.cm-content')) return;
+  event.preventDefault(); event.stopPropagation();
+  if (!event.repeat && !event.isComposing && event.keyCode !== 229) void action('source');
+}, true);
+editorDOM.addEventListener('mousedown', event => {
+  if (!busy && !composing && !loading && !importing && !sourceMode) startCellDrag(editorView(), event);
+}, true);
 let composition;
 document.addEventListener('compositionstart', event => {
   composing = true;

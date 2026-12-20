@@ -15,6 +15,10 @@ export function parseInlineStyles(node, pairs = []) {
   if (!phrasing.has(node.type)) return node;
   const output = [], stack = [], matched = [];
   for (const child of node.children) {
+    if (node.type === 'tableCell' && child.type === 'html' && /^<br(?: ?\/)?>$/.test(child.value)) {
+      child.type = 'cellBreak';
+      pairs.push(child.position);
+    }
     const tag = child.type === 'html' && /^<(\/?)(u|mark|sup|sub)>$/.exec(child.value);
     const children = stack.at(-1)?.children ?? output;
     if (!tag) children.push(child);

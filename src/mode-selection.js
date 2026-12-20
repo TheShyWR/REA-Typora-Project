@@ -16,7 +16,7 @@ export function createSelectionMap(markdown, ast, doc) {
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return;
     let text = '';
-    node.forEach(child => { text += child.isText ? child.text : child.type.name === 'hardbreak' ? '\n' : '\ufffc'; });
+    node.forEach(child => { text += child.isText ? child.text : ['hardbreak', 'cell_break'].includes(child.type.name) ? '\n' : '\ufffc'; });
     rich.push({ pos, text });
     return false;
   });
@@ -79,12 +79,18 @@ export function createSelectionMap(markdown, ast, doc) {
       if (!fence) return false;
       let value = raw.slice(fence.length, -fence.length).replace(/\n/g, ' '), start = from + fence.length;
       if (/^ .* $/.test(value) && /[^ ]/.test(value)) { value = value.slice(1, -1); start++; }
+      if (value !== node.value && value.replace(/\\\|/g, '|') === node.value) {
+        for (const part of value.matchAll(/\\\||[\s\S]/g)) {
+          append(output, part[0].at(-1), start + part.index, start + part.index + part[0].length);
+        }
+        return true;
+      }
       if (value !== node.value) return false;
       for (let i = 0; i < value.length; i++) append(output, value[i], start + i, start + i + 1);
       return true;
     }
-    if (['break', 'image', 'imageReference', 'footnoteReference', 'inlineMath'].includes(node.type)) {
-      append(output, node.type === 'break' ? '\n' : '\ufffc', from, to); return true;
+    if (['break', 'cellBreak', 'image', 'imageReference', 'footnoteReference', 'inlineMath'].includes(node.type)) {
+      append(output, ['break', 'cellBreak'].includes(node.type) ? '\n' : '\ufffc', from, to); return true;
     }
     if (!Object.hasOwn(styleTags, node.type) && !['strong', 'emphasis', 'delete', 'link', 'linkReference'].includes(node.type)) return false;
     return node.children.every(child => inline(child, output, base));

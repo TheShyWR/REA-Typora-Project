@@ -1,6 +1,6 @@
 # 版本、源码与下载
 
-以本机 macOS Typora 1.9.4 / 7260 为功能基准。最新版本为 0.45.0，采用 REA Markdown 青蓝折带 R 图标。下表链接对应 GitHub Release；每个安装包均有同名 SHA-256 校验文件。
+以本机 macOS Typora 1.9.4 / 7260 为功能基准。最新版本为 0.46.0，采用 REA Markdown 青蓝折带 R 图标。下表链接对应 GitHub Release；每个安装包均有同名 SHA-256 校验文件。
 
 0.5.0、0.11.0、0.13.0、0.14.0 沿用此前已发布的原始附件。补发的历史安装包在原始已验收包上替换图标与对应资源说明并重新 ad-hoc 签名，保留应用版本和功能。已核对原包校验值、重新解压与签名、其余资源及去签名后的可执行文件字节。公开包的新旧哈希列于下表。
 
@@ -53,6 +53,7 @@
 | 0.43.0 | 跨文档链接、引用与脚注编辑 | 本次审查与验收的源码 | [ZIP](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.43.0/REA-Markdown-0.43.0-macos-arm64.zip) · [SHA-256](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.43.0/REA-Markdown-0.43.0-macos-arm64.zip.sha256) |
 | 0.44.0 | 行内标记编辑与 Markdown 简写 | 本次审查与验收的源码 | [ZIP](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.44.0/REA-Markdown-0.44.0-macos-arm64.zip) · [SHA-256](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.44.0/REA-Markdown-0.44.0-macos-arm64.zip.sha256) |
 | 0.45.0 | 复杂选区与输入 | 本次审查与验收的源码 | [ZIP](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.45.0/REA-Markdown-0.45.0-macos-arm64.zip) · [SHA-256](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.45.0/REA-Markdown-0.45.0-macos-arm64.zip.sha256) |
+| 0.46.0 | 表格矩形编辑与代码围栏 | 本次审查与验收的源码 | [ZIP](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.46.0/REA-Markdown-0.46.0-macos-arm64.zip) · [SHA-256](https://github.com/TheShyWR/REA-Typora-Project/releases/download/v0.46.0/REA-Markdown-0.46.0-macos-arm64.zip.sha256) |
 
 ## 源码对应关系
 
@@ -105,3 +106,4 @@
 | 0.43.0 | `b39208f881f2a5cdb7f3efb2908907b73fcaea30217b06a91683792b96741f6e` | `b39208f881f2a5cdb7f3efb2908907b73fcaea30217b06a91683792b96741f6e` |
 | 0.44.0 | `af08663cec79003bc573d50d40e22f24839b41b00d4cf8bd5323a73b794b369e` | `af08663cec79003bc573d50d40e22f24839b41b00d4cf8bd5323a73b794b369e` |
 | 0.45.0 | `996b512583ff78e9a0c5f00eb948630de6f503de0ee619a17a7cf2aee260c9e1` | `996b512583ff78e9a0c5f00eb948630de6f503de0ee619a17a7cf2aee260c9e1` |
+| 0.46.0 | `1c577e6e7249fa88d6e03919f517faaf8ca0cfec9a679438cb610045296a8dd8` | `1c577e6e7249fa88d6e03919f517faaf8ca0cfec9a679438cb610045296a8dd8` |
