@@ -15,10 +15,24 @@ export function tocTextHandler(node, parent, state, info) {
 export function documentHeadings(doc) {
   const headings = [];
   doc.descendants((node, pos) => {
-    if (node.type.name === 'heading') headings.push({ title: node.textContent, level: node.attrs.level, pos });
     if (node.type.name === 'footnote_definition') return false;
+    if (node.type.name !== 'heading') return;
+    let title = '';
+    node.forEach(child => {
+      if (child.type.name === 'math_inline') title += '$' + child.attrs.value + '$';
+      else if (child.type.name === 'image') title += child.attrs.alt || '';
+      else if (child.type.name === 'cell_break') title += ' ';
+      else title += child.textContent;
+    });
+    headings.push({ title, level: node.attrs.level, pos });
+    return false;
   });
   return headings;
+}
+
+export function tocMarker(node) {
+  return node.type.name === 'paragraph' && node.childCount === 1 && node.firstChild.isText &&
+    !node.firstChild.marks.length && /^\[toc\]$/i.test(node.firstChild.text);
 }
 
 export function extensionPlugin(follow) {
@@ -26,13 +40,15 @@ export function extensionPlugin(follow) {
     decorations(state) {
       const headings = documentHeadings(state.doc), decorations = [];
       state.doc.descendants((node, pos) => {
-        if (node.type.name !== 'paragraph' || !/^\[toc\]$/i.test(node.textContent) || node.childCount !== 1 || !node.firstChild.isText) return;
+        if (!tocMarker(node)) return;
         decorations.push(Decoration.widget(pos + node.nodeSize, view => {
           const nav = document.createElement('nav'); nav.className = 'rea-toc'; nav.setAttribute('aria-label', '正文目录');
           if (!headings.length) nav.textContent = '添加标题后，目录将在这里显示。';
           for (const heading of headings) {
             const link = document.createElement('button'); link.textContent = heading.title || '无标题';
             link.style.paddingLeft = `${(heading.level - 1) * 16}px`;
+            // A blur transaction can replace the widget before click fires.
+            link.onmousedown = event => { if (event.button === 0) event.preventDefault(); };
             link.onclick = () => {
               if (view.composing) return;
               view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, heading.pos + 1)).scrollIntoView().setMeta('addToHistory', false)); view.focus();
@@ -40,8 +56,9 @@ export function extensionPlugin(follow) {
             nav.append(link);
           }
           return nav;
-        }, { side: 1 }));
-        decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'rea-toc-marker' }));
+        }, { side: 1, key: 'toc:' + JSON.stringify(headings), stopEvent: event => event.type === 'mousedown' || event.type === 'click' }));
+        const active = state.selection.from < pos + node.nodeSize && state.selection.to > pos;
+        decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: active ? 'rea-toc-marker' : 'rea-toc-marker inactive' }));
       });
       return DecorationSet.create(state.doc, decorations);
     },

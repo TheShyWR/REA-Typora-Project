@@ -1,10 +1,28 @@
 import remarkFrontmatter from 'remark-frontmatter';
+import { isMap, parseDocument } from 'yaml';
 import { $node, $remark } from '@milkdown/kit/utils';
 import { Plugin } from '@milkdown/kit/prose/state';
 
 // Recognize only closed, document-leading YAML. Other formats remain protected.
 export function frontMatterPrefix(text) {
   return text.match(/^---[ \t]*\n(?:[\s\S]*?\n)?---[ \t]*(?:\n|$)/)?.[0] || '';
+}
+
+// Read only scalar export settings. Never expand aliases or serialize the YAML back.
+export function exportMetadata(doc) {
+  const node = doc.firstChild;
+  if (node?.type.name !== 'front_matter' || node.content.size > 65536) return {};
+  const data = parseDocument(node.textContent, { schema: 'failsafe', resolveKnownTags: false, logLevel: 'error' });
+  if (!isMap(data.contents) || data.errors.length || data.warnings.length) return {};
+  const metadata = {};
+  for (const key of ['title', 'author', 'description', 'lang']) {
+    const value = data.get(key);
+    if (typeof value !== 'string' || !value.trim()) continue;
+    const text = value.trim().replace(/\s+/g, ' ');
+    if (key === 'lang' && !/^[a-z]{2,8}(?:-[a-z\d]{1,8})*$/i.test(text)) continue;
+    metadata[key] = text;
+  }
+  return metadata;
 }
 export const frontMatterSpec = {
   group: 'block', content: 'text*', marks: '', code: true, defining: true, isolating: true,

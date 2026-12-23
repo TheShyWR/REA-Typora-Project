@@ -2,7 +2,7 @@
 
 ## 验证入口
 
-当前版本为 0.46.0。以下按版本记录实际执行的验收。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
+当前版本为 0.47.0。以下按版本记录实际执行的验收。功能边界见 EXTENSIONS.md、FILE_OPERATIONS.md，现役缺口见 ROADMAP.md。
 
 本机持久验证目录：`/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w`。测试脚本和样例留在该目录的 `outputs/0.*-validation/`，不放回源码仓库。仓库没有 `npm test`。
 
@@ -13,19 +13,20 @@ cd /Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w
 node --test outputs/0.*-validation/*.test.mjs
 ```
 
-以下命令从仓库根运行。浏览器测试读取当前 `dist/`，修改前端后先用 `npm run build:mac` 更新构建。只复核已归档的 0.46.0 时，设置 `evidence` 后运行最后一条即可，无需重新打包。
+以下命令从仓库根运行。浏览器测试读取当前 `dist/`，修改前端后先用 `npm run build:mac` 更新构建。只复核归档包时，设置 `evidence` 后执行最后两条即可，无需重新打包。
 
 ```sh
-evidence=/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w/outputs/0.46.0-validation
-zsh "$evidence/native.zsh"
+evidence=/Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w/outputs/0.47.0-validation
+zsh "$evidence/../0.46.0-validation/native.zsh"
 zsh "$evidence/regress.zsh"
-node "$evidence/fence-compat.mjs"
+node "$evidence/browser.mjs"
 python3 "$evidence/check-final.py"
+swift "$evidence/pdf.swift" "$evidence/final/Structured047.pdf"
 ```
 
-原生回归串联历史夹具、0.39 的写作偏好、0.40 的会话、0.41 的导航、0.42 的改名、0.43 的链接及 0.44 的简写偏好检查，真实转换依赖 0.27.0 目录下留存的 Pandoc。浏览器脚本包含上述 JS 测试、十五组实际前端与原生桥替身回归，以及 0.38 的取消与快速重输、0.44 的原位输入专项。`check-final.py` 检查该版归档应用、原件、编辑结果、混合行尾和本版样稿，公开下载比对另见[发布流程](RELEASING.md)。
+原生回归串联历史夹具、0.39 的写作偏好、0.40 的会话、0.41 的导航、0.42 的改名、0.43 的链接及 0.44 的简写偏好检查，真实转换依赖 0.27.0 目录下留存的 Pandoc。浏览器脚本包含上述 JS 测试、十五组实际前端与原生桥替身回归、0.46 的围栏兼容检查，以及 0.38 的取消与快速重输、0.44 的原位输入专项。`check-final.py` 检查本版归档应用、样稿、编辑结果和实际导出的 HTML，PDFKit 脚本列出页数、文字和链接，公开下载比对另见[发布流程](RELEASING.md)。
 
-选区和输入基线可先从仓库外的 `outputs/` 运行以下测试，覆盖标记显隐、源码选区、原有 HTML 样式、按键及链接。完整验收仍需运行全套回归。新版本沿用此前的浏览器和原生入口，新增测试写入新目录，避免覆盖旧证据。
+从仓库外的 `outputs/` 运行以下基线，覆盖标记显隐、源码选区、HTML 样式、按键、链接、混合行尾、表格及围栏。完整验收仍需运行全套回归。新版本沿用此前的浏览器和原生入口，新增测试写入新目录，避免覆盖旧证据。
 
 ```sh
 cd /Users/anonymouswr/Documents/Codex/2026-10-23/bang-q-w/outputs
@@ -34,12 +35,23 @@ node --test 0.24.0-validation/markers.test.mjs 0.24.0-validation/mode-selection.
 
 实机验收先发现当前会话的 Computer Use 接口并读取工具说明。0.46.0 使用 `cua_repl` 和 `cua.getApp(完整路径)`。新会话、内核重置或换包后，重新绑定目标并验证一次可撤回的界面操作。核对解压 app 路径及辅助功能树里的 Web 资源 URL，避免同名旧进程干扰。分别记录浏览器替身、原生测试和最终包实机结果。对照 Typora 时若出现信息窗口，可点正常的“关闭”按钮后重新核对当前文档，再继续原定步骤。若无法恢复操作，记录实际提示并及时告知用户，不改授权设置。
 
-把可重跑脚本、夹具、失败记录、解压包及公开回下载凭证及时放入本版持久目录。0.46.0 的最终包在 `release-package/`，发布回执在 `public/publication-receipt.json`，归档文件可用同目录下的 `check-final.py` 复核。更早的暂停说明记录当时状态。
+把可重跑脚本、夹具、失败记录、解压包及公开回下载凭证及时放入本版持久目录。0.47.0 的最终包在 `release-package/`，发布回执在 `public/publication-receipt.json`，归档文件可用同目录下的 `check-final.py` 复核。更早的暂停说明记录当时状态。
+
+## 0.47.0 结构化文稿（2026-12-23）
+
+证据在 `outputs/0.47.0-validation/`。上版三份交接说明与本次功能一起审查。安装包摘要见[版本索引](VERSIONS.md)，公开附件按[发布流程](RELEASING.md)与本机验收件逐字节比对。
+
+- **原版与工具。** 本机 Typora 1.9.4 / 7260。当前会话未提供上版的 `cua_repl`，改用本机已启用的独立 Computer Use 客户端（1002633）直接连接。先前 REA 窗口观察独立记录在 `typora-ax.json`。脚本转接失败见 `ty-open.txt`。用 Computer Use 正常关闭信息窗，核对 `Typora047.md` 完整路径，输入、撤销并核对目录同步，见 `typora-before.txt`、`typora-insert.txt`、`typora-undo.txt`。第二份样稿初次打开仍出现信息窗。新实例关闭提示后再次核对文稿，见 `typora-numbering.txt`。手动标签和不编号行均不占用下一个编号。该机行内公式显示与 REA 的默认渲染不同。
+- **问题复现。** `baseline.log` 记录 0.46 的 LaTeX 围栏保护、重复标题地址和公式标题问题。`structured1.log`、`click-failure.log` 显示按下目录按钮后失焦重绘，未触发点击。修复后实际点击和连续输入通过。`structured3.log` 是外部夹具生成时双美元符被压为单个，修正夹具后重新运行。
+- **自动回归。** `regress-final.log`、`structured-final.log`、`native-final.log`。195 项 JS 检查通过，历史浏览器、组合输入专项、表格和代码、混合换行及原生文件、附件、冲突、恢复与历史检查通过。0.46 回归在本版副本中将段落 `x <br /> y` 的预期更新为排版换行且原字节不变，旧原件不改，差异见 `browser-46.diff`。新增 11 组浏览器与桥接替身检查，覆盖目录键入和撤销、导出标题与链接、错误恢复、文稿隔离、时序图和饼图、多图快速切换、HTML 白名单和异常输入。
+- **解压实机。** 0.47.0（49）严格签名及 67 个解压文件比对通过。Computer Use 按完整路径与 Web 资源 URL 核实目标。在正文目录点击第三项，输入、撤销、重做、保存，切换源码，关闭再重开。磁盘结果只在第二个同名标题增加一个字母。用“文件”菜单导出 HTML 和 PDF。HTML 四个目录链接与标题一致，包含元数据、MathML、SVG、行内 HTML 及 LaTeX 源码。PDFKit 检出 1 页、5 个有目标的页内链接、公式编号及图表文字。另在 `Numbers047.md` 核对饼图、编号和错误公式阻止 HTML 导出。选中错误公式源码替换后，排版预览恢复。切回源码撤销，恢复原式及无未保存修改状态。见 `rea-evidence.txt`、`check-final.log` 和 `pdf.log`。本次未实测实体打印、所有转换格式、真实输入法候选窗或超大跨页图表。
+- **依赖。** `npm-audit.json` 报告 DOMPurify 和 Vite 两项告警。DOMPurify 锁至 3.5.2，Vite 更新为 8.3.7，新增 yaml 2.9.1。更新后全量审计返回 0 项，见 `npm-audit-2.json`。
 
 ## 0.46.0 表格矩形编辑与代码围栏（2026-12-20）
 
 证据在 `outputs/0.46.0-validation/`，详见 `ui-tested.txt`、`check-final.py`、`native.log` 和 `regress-final.log`。
 
+- **发布与交接。** [GitHub Actions](https://github.com/TheShyWR/REA-Typora-Project/actions/runs/50619194120) 对应上传队列提交 `3c42c02`，其父提交 `afbd74f` 是 [v0.46.0 正式版](https://github.com/TheShyWR/REA-Typora-Project/releases/tag/v0.46.0)的源码。2026-12-21 复查仍为最新正式版，远端队列为空。通过公开资产接口再次下载 ZIP（5,081,693 字节）与 SHA-256 文件（102 字节），两个文件都与首次下载的副本和本地验收件逐字节一致。原回执在 `public/publication-receipt.json`，本次复核记录在 `handoff-20261221-D3b6wzNP/` 的 `verify.log`、`remote-refs.txt`、`workflow.json` 和 `latest.json`。摘要见[版本索引](VERSIONS.md)。
 - **原版对照。** 本机 Typora 1.9.4 / 7260，关闭信息窗后核实独立样稿。单格粘贴制表文本仍在一格，⇧回车写入 `<br />`，回车选中下一行同列，末格 Tab 新增行。实测列对齐、表格源码菜单、代码选区缩进和撤销。原版拖选调用未取得窗口，未将原版矩形粘贴列为实测通过，见 `typora.txt`。
 - **复现及修复。** 见 `baseline.log`、`probe1.log`、`b33-first.log`、`front-pdh5RhUp`、`shortcut-before.log` 及 `first-package/`。修复回车跳到表外、末格 Tab 不新增行、单格换行丢失、围栏配置被覆盖和反向拖选被延迟选择覆盖。首包实机发现 CodeMirror 抢占 ⌘/ 产生行注释，补回归后重新构建与打包。
 - **自动回归。** JS 195/195，十五组实际前端与桥接替身及组合输入专项通过，见 `regression-QCg7WnkE/`。覆盖反向拖选、Shift 点击、跨模式恢复、单值填充、矩形尺寸拒绝、带引号 TSV、表格边缘扩展、非法标签、过期粘贴、源码改写与围栏冲突。另以 `fence-compat.mjs` 复测原有公式与 Mermaid 预览和保存。原生文件、恢复、历史、附件、冲突、偏好和链接回归通过。

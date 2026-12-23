@@ -1,4 +1,4 @@
-import { indentCodeLines, safeFence } from './fenced-code.js';
+import { indentCodeLines, isMathBlock, safeFence } from './fenced-code.js';
 import { Selection, TextSelection, NodeSelection } from '@milkdown/kit/prose/state';
 import { addRowWithAlignment, createTable } from '@milkdown/kit/preset/gfm';
 import { findTable, isInTable, selectedRect, moveTableRow, moveTableColumn } from '@milkdown/kit/prose/tables';
@@ -80,6 +80,7 @@ export function editCode(state, language, body, marker, meta) {
   if (attrs.fence) {
     const char = marker || attrs.fence[0];
     attrs.meta = meta ?? attrs.meta;
+    attrs.fenced = !isMathBlock(node.attrs) || !isMathBlock(attrs) || char !== attrs.fence[0];
     if (!language && attrs.meta) throw Error('请先填写语言，或移除附加信息');
     if (/[\r\n]/.test(attrs.meta) || (char === '`' && (language + attrs.meta).includes('`'))) {
       throw Error('反引号围栏的信息行不能包含反引号或换行');

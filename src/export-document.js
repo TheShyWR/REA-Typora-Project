@@ -1,52 +1,48 @@
 import { DOMSerializer } from '@milkdown/kit/prose/model';
 import { exportReferenceLinks } from './references.js';
-import katex from 'katex';
-
-function math(value, displayMode) {
-  const host = document.createElement(displayMode ? 'div' : 'span');
-  host.innerHTML = katex.renderToString(value, { displayMode, output: 'mathml', trust: false, throwOnError: true });
-  return host;
-}
+import { documentHeadings, tocMarker } from './extensions.js';
+import { headingTargets } from './document-links.js';
+import { exportMetadata } from './front-matter.js';
+import { isMathBlock } from './fenced-code.js';
+import { equationCounter, renderFormula } from './diagram-preview.js';
 
 export async function createExport(view, name, readImage, format) {
   const { doc, schema } = view.state;
+  const metadata = exportMetadata(doc);
   const serializers = DOMSerializer.nodesFromSchema(schema);
+  const headings = headingTargets(documentHeadings(doc));
+  const paragraph = serializers.paragraph;
+  serializers.paragraph = node => {
+    if (!tocMarker(node)) return paragraph(node);
+    const nav = document.createElement('nav');
+    nav.setAttribute('aria-label', '正文目录');
+    for (const { id, title, level } of headings) {
+      const a = document.createElement('a'); a.textContent = title || '无标题'; a.href = '#' + encodeURIComponent(id);
+      if (format !== 'htmlPlain') a.style.marginLeft = (level - 1) + 'em';
+      nav.append(a);
+    }
+    return nav;
+  };
   const code = serializers.code_block;
-  const diagrams = [...view.dom.querySelectorAll('.rea-diagram svg')];
+  const nextNumber = equationCounter();
+  const diagrams = [...view.dom.querySelectorAll('.rea-diagram > svg')];
   let diagram = 0;
   serializers.code_block = node => {
     const lang = node.attrs.language.toLowerCase();
-    if (lang === 'latex') return math(node.textContent, true);
+    if (isMathBlock(node.attrs)) return renderFormula(node.textContent, true, nextNumber(node.textContent), 'mathml');
     if (lang !== 'mermaid') return code(node);
     const svg = diagrams[diagram++];
     if (!svg) throw Error('图表尚未就绪');
     return svg.cloneNode(true);
   };
-  serializers.math_inline = node => math(node.attrs.value, false);
+  serializers.math_inline = node => renderFormula(node.attrs.value, false, '', 'mathml');
   const article = document.createElement('article');
   article.id = 'rea-output';
   article.append(new DOMSerializer(serializers, DOMSerializer.marksFromSchema(schema)).serializeFragment(doc.content));
   exportReferenceLinks(article, doc);
   article.querySelectorAll('pre[data-rea-frontmatter]').forEach(node => node.remove());
-  const headings = [...article.querySelectorAll('h1,h2,h3,h4,h5,h6')];
-  const originals = [...view.dom.querySelectorAll('h1,h2,h3,h4,h5,h6')];
-  const ids = new Set();
-  headings.forEach((heading, index) => {
-    const base = originals[index]?.id || 'heading-' + (index + 1);
-    let id = base;
-    while (ids.has(id)) id += '-';
-    ids.add(id); heading.id = id;
-  });
-  for (const p of article.querySelectorAll('p')) {
-    if (p.childNodes.length !== 1 || p.firstChild.nodeType !== 3 || !/^\[toc\]$/i.test(p.textContent)) continue;
-    const nav = document.createElement('nav');
-    for (const heading of headings) {
-      const a = document.createElement('a'); a.textContent = heading.textContent; a.href = '#' + encodeURIComponent(heading.id);
-      if (format !== 'htmlPlain') a.style.marginLeft = (Number(heading.tagName.slice(1)) - 1) + 'em';
-      nav.append(a);
-    }
-    p.replaceWith(nav);
-  }
+  const elements = [...article.querySelectorAll('h1,h2,h3,h4,h5,h6')].filter(h => !h.closest('svg,dl[data-type="footnote_definition"]'));
+  headings.forEach(({ id }, index) => { elements[index].id = id; });
   for (const a of article.querySelectorAll('a[href]')) {
     const href = a.getAttribute('href');
     try { if (!['https:','http:','mailto:'].includes(new URL(href,'https://document.invalid/').protocol)) a.removeAttribute('href'); }
@@ -79,7 +75,9 @@ export async function createExport(view, name, readImage, format) {
       canvas.width = Math.max(1,Math.ceil(box.width * scale)); canvas.height = Math.max(1,Math.ceil(box.height * scale));
       canvas.getContext('2d').drawImage(picture,0,0,canvas.width,canvas.height);
       const image = document.createElement('img'); image.src = canvas.toDataURL('image/png');
-      image.width = Math.ceil(box.width); image.alt = '图表'; svg.replaceWith(image);
+      image.width = Math.ceil(box.width);
+      image.alt = svg.querySelector(':scope > title')?.textContent || '图表';
+      svg.replaceWith(image);
     }
   }
   if (format !== 'htmlPlain') {
@@ -97,6 +95,9 @@ export async function createExport(view, name, readImage, format) {
     #rea-output :is(h1,h2,h3,h4,h5,h6){line-height:1.3;break-after:avoid}
     #rea-output pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:.65em;background:#80808018}
     #rea-output :is(img,svg,math){max-width:100%;height:auto}
+    #rea-output .rea-math{display:flex;align-items:center;break-inside:avoid}
+    #rea-output .rea-math .katex{margin-inline:auto;min-width:0}
+    #rea-output kbd{border:1px solid #8888;border-radius:3px;padding:.1em .3em}
     #rea-output table{border-collapse:collapse;width:100%;table-layout:fixed}
     #rea-output td,#rea-output th{border:1px solid #888;padding:.25em .45em}
     #rea-output :is(td,th)>p{margin:0} #rea-output tr{break-inside:avoid} #rea-output thead{display:table-header-group}
@@ -105,7 +106,12 @@ export async function createExport(view, name, readImage, format) {
     @media print{#rea-output{color:black!important;background:white!important;max-width:none;padding:0} #rea-output img,#rea-output svg{max-height:8in;object-fit:contain} #rea-output a{color:inherit}}
   `;
   // The ODT and RTF writers otherwise insert the filename as an extra heading.
-  const page = document.implementation.createHTMLDocument(['odt','rtf'].includes(format) ? '' : name);
+  const page = document.implementation.createHTMLDocument(['odt','rtf'].includes(format) ? '' : metadata.title || name);
+  if (metadata.lang) page.documentElement.lang = article.lang = metadata.lang;
+  for (const key of ['author', 'description']) {
+    if (!metadata[key]) continue;
+    const field = page.createElement('meta'); field.name = key; field.content = metadata[key]; page.head.append(field);
+  }
   const meta = page.createElement('meta'); meta.setAttribute('charset','utf-8'); page.head.prepend(meta);
   const policy = page.createElement('meta'); policy.httpEquiv = 'Content-Security-Policy';
   policy.content = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
@@ -122,7 +128,8 @@ export async function createExport(view, name, readImage, format) {
     const sheet = page.createElement('style'); sheet.textContent = css; page.head.append(sheet);
   }
   page.body.append(article);
-  return { html: '<!doctype html>\n' + page.documentElement.outerHTML, article, css };
+  if (view.state.doc !== doc) throw Error('生成输出期间文稿已变化，请重新导出');
+  return { html: '<!doctype html>\n' + page.documentElement.outerHTML, article, css, title: metadata.title };
 }
 
 // Plan cuts in the laid-out article. Keep text lines, table rows and figures intact
@@ -139,7 +146,7 @@ export function pdfPages(article, paper) {
   const rect = el => el.getBoundingClientRect();
   const keep = [];
   const add = r => { if (r.height > 0 && r.height < capacity) keep.push([Math.round(r.top),Math.round(r.bottom)]); };
-  for (const el of article.querySelectorAll('img,svg,math,tr')) add(rect(el));
+  for (const el of article.querySelectorAll('img,svg,math,tr,.rea-math')) add(rect(el));
   for (const heading of article.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
     const next = heading.nextElementSibling;
     if (!next) continue;

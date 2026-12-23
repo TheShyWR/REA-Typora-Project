@@ -13,7 +13,7 @@ export function markdownProtection(text, roundTrip, { footnotes = false, sizedIm
     content = content.slice(prefix.length);
   }
   // Ignore fenced code when checking Markdown/HTML-like constructs.
-  if (inlineStyles && /<(?:u|mark|sup|sub|br(?: ?\/)?)>/.test(content)) {
+  if (inlineStyles && content.includes('<')) {
     try { content = inlineStyles(content); }
     catch { return '当前排版引擎无法解析的行内样式'; }
   }

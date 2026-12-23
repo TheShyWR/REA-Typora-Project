@@ -1,4 +1,5 @@
 import { sourceLineCenter } from './source-scroll.js';
+import { parseSizedImage } from './image-size.js';
 
 // Textarea offsets use UTF-16 with normalized line endings.
 export function sourceHeadings(text, parse) {
@@ -6,9 +7,13 @@ export function sourceHeadings(text, parse) {
   const tree = parse(text.slice(bom));
   const headings = [];
   function label(node) {
+    if (node.type === 'inlineMath') return '$' + node.value + '$';
+    if (node.type === 'cellBreak') return ' ';
+    if (node.type === 'html') return parseSizedImage(node.value)?.alt ?? node.value;
     return node.value ?? node.alt ?? (node.children || []).map(label).join('');
   }
   function visit(node) {
+    if (node.type === 'footnoteDefinition') return;
     if (node.type === 'heading') {
       headings.push({ level: node.depth, title: label(node), from: node.position.start.offset + bom, to: node.position.end.offset + bom });
     } else if (node.children) {

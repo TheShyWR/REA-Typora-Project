@@ -1131,7 +1131,8 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 guard panel.runModal() == .OK, let url = panel.url else { reply(id,false); return }
                 Task { @MainActor in
                     do {
-                        try await DocumentExport.writePDF(web:web,plan:plan,paper:size,title:options["pdfHeader"] as? Bool == true ? title : nil,footer:options["pdfFooter"] as? Bool == true,to:url)
+                        let header = plan["title"] as? String ?? title
+                        try await DocumentExport.writePDF(web:web,plan:plan,paper:size,title:options["pdfHeader"] as? Bool == true ? header : nil,footer:options["pdfFooter"] as? Bool == true,to:url)
                         reply(id,true)
                     } catch { reply(id,error:error.localizedDescription) }
                 }

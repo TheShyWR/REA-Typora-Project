@@ -23,6 +23,7 @@ import { remarkGFMPlugin, strikethroughInputRule } from '@milkdown/kit/preset/gf
 import { inlineMarkers, leaveInlineEdge, markerKey, showInlineField } from './inline-markers.js';
 import { createWritingSettings, defaultWritingSettings } from './writing-settings.js';
 import { typewriterPlugin, sourceTypewriter } from './typewriter.js';
+import { codeBlockConfig } from '@milkdown/kit/component/code-block';
 import { Crepe } from '@milkdown/crepe';
 import { parserCtx, serializerCtx, editorViewCtx, editorViewOptionsCtx, remarkCtx, remarkStringifyOptionsCtx } from '@milkdown/kit/core';
 import { sourceEndings } from './source-endings.js';
@@ -68,10 +69,11 @@ let syntax = defaultWritingSettings, inlineDraft, mapped;
 let documentRevision = 0, positionFrame = 0, outlineTimer = 0;
 let currentPath, workspacePath, pendingFilesChange = false, checkingFiles = false;
 let name = '未命名.md', raw = '# 开始写作\n\n让想法在这里生长。输入 **Markdown**，即时看到排版。\n\n## 一个安静的写作空间\n\n- 使用顶部按钮打开和保存文件\n- 输入 `/` 插入标题、表格或代码块\n- 在源码与排版视图之间自由切换\n\n> 好的文字，始于一个简单的念头。\n\n## 今天的计划\n\n- [ ] 记录灵感\n- [ ] 写下第一段\n- [ ] 整理成篇\n', saved = raw, sourceMode = false, loading = true, busy = false;
-const crepe = new Crepe({ root: '#editor', defaultValue: raw, featureConfigs: { [Crepe.Feature.CodeMirror]: { renderPreview: () => null } }, features: { [Crepe.Feature.Latex]: true, [Crepe.Feature.ImageBlock]: false } });
+const crepe = new Crepe({ root: '#editor', defaultValue: raw, features: { [Crepe.Feature.Latex]: true, [Crepe.Feature.ImageBlock]: false } });
 crepe.editor.config(ctx => ctx.update(remarkStringifyOptionsCtx, options => ({ ...options, bullet: '-', listItemIndent: 'one', handlers: { ...options.handlers, ...inlineStyleHandlers, code: fenceHandler, text: tocTextHandler } })));
 crepe.editor.config(ctx => {
   configureEmptyTasks(ctx);
+  ctx.update(codeBlockConfig.key, options => ({ ...options, renderPreview: () => null }));
   ctx.update(remarkGFMPlugin.options.key, options => ({ ...options, singleTilde: false }));
   // A terminal list already accepts a caret. An extra paragraph intercepts Command-Down.
   ctx.update(trailingConfig.key, options => ({
@@ -259,9 +261,7 @@ function renderOutline() {
   if (sourceMode) {
     headings = sourceHeadings(source.value, parseInlineSource);
   } else {
-    view.state.doc.descendants((node, pos) => {
-      if (node.type.name === 'heading') headings.push({ level: node.attrs.level, title: node.textContent, from: pos + 1 });
-    });
+    headings = documentHeadings(view.state.doc);
   }
   $('outline').replaceChildren();
   for (const heading of headings) {
@@ -273,7 +273,7 @@ function renderOutline() {
       if (sourceMode) {
         revealSourceHeading(source, heading.from, heading.to);
       } else {
-        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, heading.from)).scrollIntoView().setMeta('addToHistory', false));
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, heading.pos + 1)).scrollIntoView().setMeta('addToHistory', false));
         view.focus();
       }
     };
@@ -1031,7 +1031,7 @@ async function action(kind, file) {
       let article, sheet, message;
       const active = document.activeElement;
       try {
-        await waitForDiagrams();
+        await waitForDiagrams(editorView());
         const output = await createExport(editorView(), name, src => ['pdf','print'].includes(kind) ? imageURL(src, imageToken) : api.exportImage(src, imageToken), kind);
         article = output.article;
         if (['pdf','png','print'].includes(kind)) {
@@ -1042,7 +1042,7 @@ async function action(kind, file) {
         }
         const result = !['pdf','png','print'].includes(kind) ? await api.exportFile(kind === 'htmlPlain' ? 'html' : kind, output.html)
           : kind === 'png' ? await api.png(article.getBoundingClientRect().toJSON())
-          : kind === 'pdf' ? await api.pdf(pdfPages(article, await api.pdfPaper())) : await api.print();
+          : kind === 'pdf' ? await api.pdf({ ...pdfPages(article, await api.pdfPaper()), title: output.title }) : await api.print();
         message = result ? (kind === 'print' ? '打印操作已完成' : (kind === 'htmlPlain' ? '无样式 HTML' : kind.toUpperCase()) + ' 已导出') : (kind === 'print' ? '已取消打印' : '已取消导出');
       } finally {
         article?.remove(); sheet?.remove(); document.body.classList.remove('exporting');

@@ -20,17 +20,22 @@ export const fenceRemark = $remark('reaCodeFence', () => () => (tree, file) => {
   visit(tree);
 });
 
+// Crepe represents $$ blocks as LaTeX code without a Markdown fence.
+export function isMathBlock({ language, fenced, meta }) {
+  return language.toLowerCase() === 'latex' && !fenced && !meta;
+}
+
 export function fenceSpec(spec) {
-  return { ...spec, attrs: { ...spec.attrs, fence: { default: '```' }, gap: { default: '' }, meta: { default: '' } },
+  return { ...spec, attrs: { ...spec.attrs, fence: { default: '```' }, gap: { default: '' }, meta: { default: '' }, fenced: { default: false } },
     parseMarkdown: { ...spec.parseMarkdown, runner(state, node, type) {
       const { fence, gap, lang, meta } = node;
-      state.openNode(type, { fence, gap, language: lang ?? '', meta: meta ?? '' });
+      state.openNode(type, { fence, gap, language: lang ?? '', meta: meta ?? '', fenced: !!fence });
       if (node.value) state.addText(node.value);
       state.closeNode();
     } },
     toMarkdown: { ...spec.toMarkdown, runner(state, node) {
       const { fence, gap, language, meta } = node.attrs;
-      if (language.toLowerCase() === 'latex' && !meta) { state.addNode('math', undefined, node.textContent); return; }
+      if (isMathBlock(node.attrs)) { state.addNode('math', undefined, node.textContent); return; }
       state.addNode('code', undefined, node.textContent, { fence, gap, lang: language, meta });
     } }
   };

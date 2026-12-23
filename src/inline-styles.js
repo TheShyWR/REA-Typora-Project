@@ -1,10 +1,15 @@
 import { $mark, $remark } from '@milkdown/kit/utils';
 import { decodeString } from 'micromark-util-decode-string';
 
-export const styleTags = { underline: 'u', highlight: 'mark', superscript: 'sup', subscript: 'sub' };
+export const styleTags = {
+  underline: 'u', highlight: 'mark', superscript: 'sup', subscript: 'sub',
+  keyboard: 'kbd', htmlBold: 'b', htmlItalic: 'i', htmlStrike: 's',
+  htmlStrong: 'strong', htmlEmphasis: 'em', htmlDelete: 'del'
+};
 export const shorthandTokens = { highlight: '==', superscript: '^', subscript: '~' };
 const tokenTypes = { '==': 'highlight', '^': 'superscript', '~': 'subscript' };
 const styles = Object.entries(styleTags);
+const stylePair = new RegExp('^<(/?)(' + Object.values(styleTags).join('|') + ')>$');
 const phrasing = new Set(['paragraph', 'heading', 'tableCell', 'strong', 'emphasis', 'delete', 'link', 'linkReference']);
 
 // Only literal, attribute-free pairs within the same phrasing container become
@@ -15,11 +20,11 @@ export function parseInlineStyles(node, pairs = []) {
   if (!phrasing.has(node.type)) return node;
   const output = [], stack = [], matched = [];
   for (const child of node.children) {
-    if (node.type === 'tableCell' && child.type === 'html' && /^<br(?: ?\/)?>$/.test(child.value)) {
+    if (['tableCell', 'paragraph', 'heading'].includes(node.type) && child.type === 'html' && /^<br(?: ?\/)?>$/.test(child.value)) {
       child.type = 'cellBreak';
       pairs.push(child.position);
     }
-    const tag = child.type === 'html' && /^<(\/?)(u|mark|sup|sub)>$/.exec(child.value);
+    const tag = child.type === 'html' && stylePair.exec(child.value);
     const children = stack.at(-1)?.children ?? output;
     if (!tag) children.push(child);
     else if (!tag[1]) stack.push({ tag: tag[2], open: child, children: [] });
@@ -128,7 +133,7 @@ export const inlineStyleRemark = settings => $remark('reaInlineStyles', () => ()
   parseShorthands(parseInlineStyles(tree), String(file), settings(), true));
 export const inlineStyleMarks = styles.map(([name, tag]) => $mark(name, () => ({
   priority: 45, attrs: { shorthand: { default: false }, outside: { default: null } },
-  parseDOM: [{ tag }], toDOM: () => [tag, 0],
+  parseDOM: name.startsWith('html') ? [] : [{ tag }], toDOM: () => [tag, 0],
   parseMarkdown: { match: node => node.type === name, runner(state, node, type) {
     state.openMark(type, { shorthand: !!node.shorthand, outside: node.outside }); state.next(node.children); state.closeMark(type);
   } },

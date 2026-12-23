@@ -133,6 +133,12 @@ header button[aria-pressed="true"] { background: #dfe7d9; color: #324e31; }
 /* Extension previews remain outside the editable document model. */
 .rea-toc { display: block; font-size: inherit; border-left: 2px solid #bbb; padding: 12px 20px; margin: 12px 0 24px; }
 .rea-toc button { display: block; background: none; border: 0; color: inherit; text-align: left; cursor: pointer; line-height: 1.8; }
+.milkdown .ProseMirror p.rea-toc-marker.inactive { height: 0; margin: 0; padding: 0; overflow: hidden; }
+.milkdown .ProseMirror kbd { border: 1px solid #8888; border-radius: 3px; padding: .1em .3em; }
+.rea-math { display: flex; align-items: center; overflow-x: auto; }
+.rea-math > .katex-display { margin-inline: auto; }
+.rea-equation-number { padding-left: .6em; }
+.rea-diagram[data-error], .rea-math[data-error] { padding: .5em; border-left: 3px solid #bc564a; }
 .rea-diagram svg { max-width: 100%; height: auto; }
 .ProseMirror dl[data-type="footnote_definition"] { border-top: 1px solid #ccc; margin-top: 24px; }
 .ProseMirror sup[data-type="footnote_reference"] { color:var(--rea-accent); cursor: pointer; }
