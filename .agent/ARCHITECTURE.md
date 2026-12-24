@@ -1,0 +1,26 @@
+# 模块与数据流
+
+按 v0.47.0 提交 `9f7e5b7` 静态核对。下列函数名是定位入口，运行证据另查[验收记录](../docs/VALIDATION.md)。
+
+## 应用、窗口与桥接
+
+[构建脚本](../scripts/build-macos.sh)收集许可、运行 Vite、编译 AppKit 和 WebKit 原生壳，把生成的前端装入应用资源并临时签名。依赖以[锁文件](../package-lock.json)为准。调试源码时先辨别当前打开的包与其 Web 资源，编辑源码不会直接改变已解压的应用。
+
+[DesktopApp](../native/DesktopApp.swift) 的 `create`、`menuAction`、`handleWindows` 协调标签、焦点和多窗操作。每个 [EditorWindow](../native/App.swift) 有独立文稿上下文。前端经 [main.js](../src/main.js) 的 `window.desktop` 请求原生操作，`userContentController` 核对主框架和消息结构，按方法分派。排查错窗时先核对命令落在哪个窗口，再查编辑选区。偏好经 [writing-settings](../src/writing-settings.js) 与 [WritingPreferences](../native/WritingPreferences.swift) 读写，文首元数据不改全局偏好。
+
+## 打开、编辑、保存
+
+1. [DocumentStore](../native/DocumentStore.swift) 的 `open` 保留原始 Data 基线，`decode` 去掉开头一个 UTF-8 BOM 再解码。原生 `document → opened → payload` 将正文及已保存文本交给 `load`。注意 [GAP-001](MEMORY_GAPS.md)。
+2. `load` 区分原文、保存快照及排版文档，清理前一稿撤销历史。`protectionReason` 经 [markdownProtection](../src/safety.js) 检查特殊语法和解析再序列化结果。比较容许一个末尾换行的差别。`richSource` 在文档等于原排版状态时直接返回原文。
+3. `toggleSource` 与 [createSelectionMap](../src/mode-selection.js) 关联源码与 ProseMirror 位置。源码变化后重建排版文档并分隔历史。[sourceEndings](../src/source-endings.js) 单独记录被文本框归一化的行尾。组合输入和粘贴还需查 [editing-keys](../src/editing-keys.js)、[structuredPaste](../src/selection-clipboard.js) 与 [table-grid](../src/table-grid.js)。
+4. `saveDocument` 固定提交时的原文快照，回调后若又有编辑则重新同步。[DocumentStore.save](../native/DocumentStore.swift) 核对同文件基线，覆盖不同字节前记录历史，`saveBytes` 依基线补回 BOM 并处理 CRLF。落盘后清理草稿失败会给出警告。检查[文件监听](../native/FileWatcher.swift)不能代替保存时的复核。
+
+## 附件、位置与批量写入
+
+- **读取与复制**　[ImageAssets.resolve](../native/ImageAssets.swift) 校验当前文稿上下文并解析本地 URL。[imageTransferPlan](../src/image-transfer.js) 使用语法树收集图片、引用定义和规范尺寸标签。元数据和复杂 HTML 可能阻止自动复制。[ImageTransfer.save](../native/ImageTransfer.swift) 排他创建并复验新文件与复用文件，之后保存正文。出错时只尝试移除标识和字节仍符合的本次新文件。能显示图片不能证明它允许被迁移。
+- **改名与移动**　[MoveReferencesBridge](../native/MoveReferencesBridge.swift) 对接 [planMoveReferences](../src/move-references.js)。先区分引用所在文档的位置变化和引用目标的位置变化，再按源码范围改写并重新解析。[WorkspaceMoveReferences](../native/WorkspaceMoveReferences.swift) 在位置提交前验证，之后应用修复。[DocumentRename.commit](../native/DocumentRename.swift) 与 `moveCurrentDocument` 各自处理失败。路径变更和正文回滚的界线见 [DEC-005](DECISIONS.md)。
+- **两种搜索**　文内正则由 [Worker](../src/document-regex-worker.js) 调用 [regexMatches](../src/document-regex.js)，源码用文本框坐标，排版用 [documentRuns](../src/search.js)。主线程终止过期任务，超时为 1500 毫秒。[WorkspaceSearch](../native/WorkspaceSearch.swift) 用原生正则逐行查磁盘快照。[WorkspaceReplacement](../native/WorkspaceReplace.swift) 拒绝跳过或截断的预览，输入和输出各限 20 MiB。[WorkspaceBatchJournal](../native/WorkspaceBatchJournal.swift) 负责备份、逐项写入、逆序回滚及恢复。全部保存的窗口协调另走 `handleWindows`。
+
+## 结构化内容与输出
+
+[脚注和引用](../src/references.js)保存定义及引用关系。[扩展](../src/extensions.js)提取标题，[headingTargets](../src/document-links.js)分配片段，供目录和[导出](../src/export-document.js)使用。[isMathBlock](../src/fenced-code.js) 区分围栏代码和块公式。[预览](../src/diagram-preview.js)用 KaTeX 和 Mermaid，`waitForDiagrams` 完成后才进入 `createExport`。[exportMetadata](../src/front-matter.js) 仅读文首 YAML 的标量白名单。原生 [DocumentExport.swift](../native/DocumentExport.swift) 处理图片、转换和输出目标，Pandoc 依赖及格式范围见[文件操作说明](../docs/FILE_OPERATIONS.md)。
