@@ -9,6 +9,7 @@ struct LocalAttachment: Equatable {
     let parent: Identity?
     let identity: Identity?
     let digest: SHA256.Digest?
+    let modified: Date?
     static let images = ["png","jpg","jpeg","gif","webp"]
     static let extensions = images + ["pdf","csv","zip","docx","xlsx","pptx","mp3","mp4","m4a","mov"]
 
@@ -37,10 +38,11 @@ struct LocalAttachment: Equatable {
         url = directory.appendingPathComponent(parts.last!,isDirectory:false)
         if !exists || lstat(url.path,&info) != 0 {
             guard !exists || errno == ENOENT else { throw invalid }
-            identity = nil; digest = nil; return
+            identity = nil; digest = nil; modified = nil; return
         }
         guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
               try url.resourceValues(forKeys:[.isHiddenKey]).isHidden != true else { throw invalid }
+        modified = try url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate
         identity = Identity(info)
         guard read else { digest = nil; return }
         guard info.st_size <= ImageAssets.maxBytes else { throw ImageAssets.failure("单个附件不能超过 20 MiB。") }
@@ -75,6 +77,7 @@ struct AttachmentChange {
     }
 
     func commit(_ repairs: WorkspaceMoveReferences, recovery: URL, check: (URL)throws->Void) throws {
+        guard !move || !repairs.targetAlreadyReferenced else { throw ImageAssets.failure("目标位置已被其他引用使用，请换一个新路径，以免误关联。") }
         guard repairs.root == root, repairs.source == source.url, repairs.target == target.url, repairs.count > 0 else {
             throw ImageAssets.failure("附件与引用预览不一致。")
         }
@@ -146,11 +149,12 @@ extension EditorWindow {
         try validate()
         let move = choice == .alertFirstButtonReturn, index = list.indexOfSelectedItem
         let change = try AttachmentChange(root:root,from:names[index],to:input.stringValue,move:move)
-        guard items[index].identity == change.source.identity else { throw ImageAssets.failure("附件清单已变化，请重新打开。") }
+        guard items[index].identity == change.source.identity, items[index].modified == change.source.modified, items[index].parent == change.source.parent else { throw ImageAssets.failure("附件清单已变化，请重新打开。") }
         let source = change.source.url, target = change.target.url
         let repairs = try await prepareWorkspaceMoveReferences(root:root,source:source,target:target,directory:false,attachment:true)
         try validate()
         guard let updated = repairs.expectedBytes(at:doc) else { throw ImageAssets.failure("未找到当前文稿的有效引用，请重新核对。") }
+        if move && repairs.targetAlreadyReferenced { throw ImageAssets.failure("目标位置已被其他引用使用，请换一个新路径，以免误关联。") }
         let confirm = NSAlert()
         confirm.messageText = move ? "移动附件并更新引用？" : "重新关联附件？"
         confirm.informativeText = source.path + "\n→ " + target.path +

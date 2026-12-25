@@ -103,6 +103,7 @@ struct WorkspaceMoveReferences {
     private let attachment: Bool
     let count: Int
     let warnings: [String]
+    var targetAlreadyReferenced: Bool { checks.contains { doc in doc.paths.contains { $0.oldTarget == target.path } } }
     var changedPaths: [String] { plan.entries.map { $0.url.path } }
     var preview: [String] {
         plan.entries.map { $0.url.path + "（\($0.count) 处）\n" + $0.example }
@@ -225,6 +226,7 @@ struct WorkspaceMoveReferences {
                         if path.changed { throw ImageAssets.failure("附件引用越出工作空间。") }
                         continue
                     }
+                    if !path.changed && path.oldTarget.caseInsensitiveCompare(source.path) != .orderedSame { continue }
                     for traversal in [path.oldTraversal,path.newTraversal] {
                         var depth = 0
                         guard traversal.hasPrefix(prefix) else { throw ImageAssets.failure("附件引用越出工作空间。") }

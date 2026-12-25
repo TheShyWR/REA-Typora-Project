@@ -6,3 +6,4 @@
 - 2026-12-25 | update | 据 `2604f2a` 的独立盲测及 v0.47.0 源码复核，修订[数据流与附件](../ARCHITECTURE.md)、[恢复范围及公式条件](../DECISIONS.md)和[问题索引](../KNOWN_ISSUES.md)，补充 [GAP-001](../MEMORY_GAPS.md) 的模式对照，更新[交接](../HANDOFF.md)。保留原答、统计与发布快照。
 - 2026-12-25 | update | 依据所有者 0.48.0 任务，在[交接](../HANDOFF.md)登记开发分支、五项 P0、单 BOM 实测与暂停自动发布的独立 PR 审计边界。
 - 2026-12-25 | update | [DEC-012](../DECISIONS.md) 记录独立附件移动及重关联边界，据 Typora 对照和首轮原生故障注入更新交接。
+- 2026-12-25 | update | 依据 0.48.0（50）解压包 Computer Use 对照和文件摘要补充 [GAP-001](../MEMORY_GAPS.md)，纠正文档，保留产品预期未决项。交接记录首轮完整回归。
