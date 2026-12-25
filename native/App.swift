@@ -56,6 +56,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         }
       };
       window.desktop = {
+        manageAttachments: plan => relocate('manageAttachments',plan),
         moveDocument: plan => relocate('moveDocument',plan), trashDocument: () => invoke('trashDocument'),
         moveFolder: () => relocate('moveFolder'), renameFolder: () => relocate('renameFolder'), trashFolder: () => invoke('trashFolder'),
         imageSize: width => invoke('imageSize',width),
@@ -188,7 +189,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
             ("选中行增加缩进","formatCodeIndent",""),("选中行减少缩进","formatCodeOutdent",""),
             ("整块增加缩进","formatCodeIndentAll",""),("整块减少缩进","formatCodeOutdentAll","")
         ])
-        section("文件操作", [("恢复中断的批量替换…","recoverReplacement",""),("移动当前文档…","moveDocument",""),("当前文档移到废纸篓…","trashDocument",""),("移动工作空间子目录…","moveFolder",""),("重命名工作空间子目录…","renameFolder",""),("子目录移到废纸篓…","trashFolder",""),("附件目录设置…","attachmentFolder",""),("选中图片的显示宽度…","imageSize",""),("文档历史…","documentHistory","")])
+        section("文件操作", [("恢复中断的批量替换…","recoverReplacement",""),("移动当前文档…","moveDocument",""),("当前文档移到废纸篓…","trashDocument",""),("移动工作空间子目录…","moveFolder",""),("重命名工作空间子目录…","renameFolder",""),("子目录移到废纸篓…","trashFolder",""),("管理本地附件…","manageAttachments",""),("附件目录设置…","attachmentFolder",""),("选中图片的显示宽度…","imageSize",""),("文档历史…","documentHistory","")])
         section("文件", [
             ("新建","new","n"),("新建窗口","newWindow","N"),("在新标签页打开…","openTab",""),("在新窗口打开…","openWindow","o"),("打开…","open","o"),
             ("快速打开…","quickOpen","O"),("显示简介…","fileInfo",""),
@@ -481,7 +482,7 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
         return doc
     }
 
-    private func showMoveReport(_ title:String, _ message:String) {
+    func showMoveReport(_ title:String, _ message:String) {
         let report = NSAlert(); report.messageText = title
         let scroll = NSScrollView(frame:NSRect(x:0,y:0,width:520,height:220)); scroll.hasVerticalScroller = true
         let text = NSTextView(frame:scroll.bounds); text.isEditable = false; text.string = message
@@ -965,6 +966,12 @@ final class EditorWindow: NSObject, WKScriptMessageHandler, NSWindowDelegate, WK
                 guard panel.runModal() == .alertFirstButtonReturn else { reply(id); return }
                 let text = try store.versionText(versions[list.indexOfSelectedItem].id)
                 reply(id,payload(text))
+            case "manageAttachments":
+                guard let plan = args.first as? [String:Any] else { throw ImageAssets.failure("缺少附件清单。") }
+                Task { @MainActor in
+                    do { self.reply(id,try await self.manageAttachments(plan) as Any? ?? NSNull()) }
+                    catch { self.reply(id,error:error.localizedDescription) }
+                }
             case "moveDocument":
                 guard let plan = args.first as? [String:Any], let sources = plan["sources"] as? [String], let issue = plan["issue"] as? String else { throw ImageAssets.failure("缺少附件迁移清单。") }
                 guard issue.isEmpty else { throw ImageAssets.failure(issue) }

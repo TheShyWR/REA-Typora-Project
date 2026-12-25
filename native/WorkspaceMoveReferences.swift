@@ -100,6 +100,7 @@ struct WorkspaceMoveReferences {
         let old: URL, new: URL, paths: [MoveReferencePathCheck]
     }
     let root: URL, source: URL, target: URL, directory: Bool
+    private let attachment: Bool
     let count: Int
     let warnings: [String]
     var changedPaths: [String] { plan.entries.map { $0.url.path } }
@@ -124,7 +125,7 @@ struct WorkspaceMoveReferences {
         !directory && source.deletingLastPathComponent().path == target.deletingLastPathComponent().path
     }
 
-    static func documents(root:URL, source:URL, target:URL, directory:Bool) throws -> [Document] {
+    static func documents(root:URL, source:URL, target:URL, directory:Bool, attachment:Bool = false) throws -> [Document] {
         let prefix = root.path == "/" ? "/" : root.path + "/"
         if directory && (!source.path.hasPrefix(prefix) || !target.path.hasPrefix(prefix) ||
             target.path == source.path || target.path.hasPrefix(source.path + "/")) {
@@ -148,13 +149,14 @@ struct WorkspaceMoveReferences {
         guard stats.skipped == 0 && stats.limit.isEmpty else {
             throw ImageAssets.failure("引用扫描有跳过或截断，请缩小工作空间后重试。\n" + stats.limit + " 跳过 \(stats.skipped) 项。")
         }
-        if rename && !documents.contains(where:{ $0.old.path == source.path }) {
+        if rename && !attachment && !documents.contains(where:{ $0.old.path == source.path }) {
             throw ImageAssets.failure("扫描未包含当前文档，无法核对改名引用。")
         }
         return documents.sorted { $0.old.path < $1.old.path }
     }
 
-    init(root:URL, source:URL, target:URL, directory:Bool, documents:[Document], results:[[String:Any]]) throws {
+    init(root:URL, source:URL, target:URL, directory:Bool, documents:[Document], results:[[String:Any]], attachment:Bool = false) throws {
+        self.attachment = attachment
         self.root = root; self.source = source; self.target = target; self.directory = directory
         let rename = Self.isRename(source,target,directory)
         guard documents.count == results.count else { throw ImageAssets.failure("引用扫描结果数量不一致。") }
@@ -167,7 +169,7 @@ struct WorkspaceMoveReferences {
             }
             originals[doc.old.path] = Snapshot(doc)
             let paths = try values.map(MoveReferencePathCheck.init)
-            if rename {
+            if rename || attachment {
                 let changes = paths.filter(\.changed)
                 let newline: (UInt8) -> Bool = { $0 == 10 || $0 == 13 }
                 guard changes.count == edits, (edits == 0) == text.utf8.elementsEqual(doc.text.utf8),
@@ -175,6 +177,21 @@ struct WorkspaceMoveReferences {
                       changes.allSatisfy({ $0.oldTarget == source.path && $0.newTarget == target.path }) else {
                     throw ImageAssets.failure("改名引用与预览不一致：" + doc.old.path)
                 }
+            }
+            if attachment && edits > 0 {
+                // Verify every unchanged byte independently of the rendered document.
+                let original = doc.text as NSString
+                var cursor = 0, rebuilt = ""
+                for (path, value) in zip(paths,values) where path.changed {
+                    guard let start = Int(value["start"] as? String ?? ""), let end = Int(value["end"] as? String ?? ""),
+                          cursor <= start, start < end, end <= original.length, let replacement = value["value"] as? String else {
+                        throw ImageAssets.failure("附件地址范围无效：" + doc.old.path)
+                    }
+                    rebuilt += original.substring(with:NSRange(location:cursor,length:start-cursor)) + replacement
+                    cursor = end
+                }
+                rebuilt += original.substring(from:cursor)
+                guard rebuilt.utf8.elementsEqual(text.utf8) else { throw ImageAssets.failure("引用之外的正文发生变化：" + doc.old.path) }
             }
             if !paths.isEmpty { inspected.append(Checks(old:doc.old,new:doc.new,paths:paths)) }
             warnings += notes.map { doc.old.path + "：" + $0 }
@@ -188,7 +205,7 @@ struct WorkspaceMoveReferences {
             }
             let example = values.first { ($0["source"] as? String) != ($0["rewritten"] as? String) }
             let before = example?["source"] as? String ?? "", after = example?["rewritten"] as? String ?? ""
-            let identity = rename ? doc.identity : nil
+            let identity = rename || attachment ? doc.identity : nil
             entries.append(.init(url:doc.new,before:doc.bytes,after:text,count:edits,example:before + " → " + after,identity:identity))
             output[doc.new.path] = bytes; changed.append(doc.old)
         }
@@ -200,7 +217,25 @@ struct WorkspaceMoveReferences {
     private func checkTraversals() throws {
         var inspector = MoveReferencePathCheck.Inspector(source:source,target:target,directory:directory)
         for doc in checks {
-            for path in doc.paths { try inspector.check(path,oldDoc:doc.old,newDoc:doc.new) }
+            for path in doc.paths {
+                if attachment {
+                    let prefix = root.path + "/"
+                    // Do not probe unrelated targets outside the selected workspace.
+                    guard path.oldTarget.hasPrefix(prefix) else {
+                        if path.changed { throw ImageAssets.failure("附件引用越出工作空间。") }
+                        continue
+                    }
+                    for traversal in [path.oldTraversal,path.newTraversal] {
+                        var depth = 0
+                        guard traversal.hasPrefix(prefix) else { throw ImageAssets.failure("附件引用越出工作空间。") }
+                        for part in traversal.dropFirst(prefix.count).split(separator:"/") where part != "." {
+                            depth += part == ".." ? -1 : 1
+                            if depth < 0 { throw ImageAssets.failure("附件引用绕出工作空间：" + doc.old.path) }
+                        }
+                    }
+                }
+                try inspector.check(path,oldDoc:doc.old,newDoc:doc.new)
+            }
         }
     }
     func validateBeforeMove(recoveryDirectory:URL, checkTarget:(URL)throws->Void) throws {
@@ -209,7 +244,7 @@ struct WorkspaceMoveReferences {
            !plan.entries.isEmpty || pending.files.contains(where:{ mappedPath($0.path,from:source.path,to:target.path,directory:directory) != $0.path }) {
             throw ImageAssets.failure("工作空间仍有待处理的批量恢复，请先核对恢复记录。")
         }
-        let latest = try Self.documents(root:root,source:source,target:target,directory:directory)
+        let latest = try Self.documents(root:root,source:source,target:target,directory:directory,attachment:attachment)
         guard latest.count == fingerprints.count,
               latest.allSatisfy({ fingerprints[$0.old.path] == Snapshot($0) }) else {
             throw ImageAssets.failure("规划期间工作空间的文档清单、标识或内容发生变化，请重新预览。")
