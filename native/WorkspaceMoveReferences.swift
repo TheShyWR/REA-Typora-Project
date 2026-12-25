@@ -103,7 +103,7 @@ struct WorkspaceMoveReferences {
     private let attachment: Bool
     let count: Int
     let warnings: [String]
-    var targetAlreadyReferenced: Bool { checks.contains { doc in doc.paths.contains { $0.oldTarget == target.path } } }
+    var targetAlreadyReferenced: Bool { checks.contains { doc in doc.paths.contains { $0.oldTarget.caseInsensitiveCompare(target.path) == .orderedSame } } }
     var changedPaths: [String] { plan.entries.map { $0.url.path } }
     var preview: [String] {
         plan.entries.map { $0.url.path + "（\($0.count) 处）\n" + $0.example }

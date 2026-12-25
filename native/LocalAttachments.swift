@@ -76,8 +76,12 @@ struct AttachmentChange {
         } else if target.identity == nil { throw ImageAssets.failure("重新关联需要已存在的目标附件。") }
     }
 
+    func validateTarget(_ repairs: WorkspaceMoveReferences) throws {
+        if move && repairs.targetAlreadyReferenced { throw ImageAssets.failure("目标位置已被其他引用使用，请换一个新路径，以免误关联。") }
+    }
+
     func commit(_ repairs: WorkspaceMoveReferences, recovery: URL, check: (URL)throws->Void) throws {
-        guard !move || !repairs.targetAlreadyReferenced else { throw ImageAssets.failure("目标位置已被其他引用使用，请换一个新路径，以免误关联。") }
+        try validateTarget(repairs)
         guard repairs.root == root, repairs.source == source.url, repairs.target == target.url, repairs.count > 0 else {
             throw ImageAssets.failure("附件与引用预览不一致。")
         }
@@ -154,7 +158,7 @@ extension EditorWindow {
         let repairs = try await prepareWorkspaceMoveReferences(root:root,source:source,target:target,directory:false,attachment:true)
         try validate()
         guard let updated = repairs.expectedBytes(at:doc) else { throw ImageAssets.failure("未找到当前文稿的有效引用，请重新核对。") }
-        if move && repairs.targetAlreadyReferenced { throw ImageAssets.failure("目标位置已被其他引用使用，请换一个新路径，以免误关联。") }
+        try change.validateTarget(repairs)
         let confirm = NSAlert()
         confirm.messageText = move ? "移动附件并更新引用？" : "重新关联附件？"
         confirm.informativeText = source.path + "\n→ " + target.path +

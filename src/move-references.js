@@ -122,7 +122,9 @@ export function planMoveReferences(text, parse, { oldDocPath, newDocPath, movedF
   if (![oldDocPath,newDocPath,movedFrom,movedTo].every(p => typeof p === 'string' && p.startsWith('/'))) throw Error('移动引用需要绝对文件路径');
   const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
   const source = text.slice(bom.length);
-  const { links, warnings, rooted, imageIds, linkIds } = collect(source, parse(source));
+  const tree = parse(source);
+  const { links, warnings, rooted, imageIds, linkIds } = collect(source, tree);
+  const uncertainHeader = /^(?:---|\+\+\+)[ \t]*(?:\r|\n)/.test(source) && !['yaml', 'toml'].includes(tree.children[0]?.type);
   const oldDir = absolute(parent(oldDocPath)), newDir = absolute(parent(newDocPath));
   const from = absolute(movedFrom), to = absolute(movedTo);
   const copied = new Set(copiedSources);
@@ -157,6 +159,7 @@ export function planMoveReferences(text, parse, { oldDocPath, newDocPath, movedF
           newTarget = defaultTarget;
         }
         if (newTarget !== defaultTarget) {
+          if (uncertainHeader) throw Error('无法安全识别 Front Matter，未改写引用');
           if (rooted) throw Error('此文档配置了 typora-root-url，无法推断相对路径');
           if (!span) throw Error('解析器未提供目标地址的源码位置');
           const raw = source.slice(...span);
@@ -190,9 +193,14 @@ export function planMoveReferences(text, parse, { oldDocPath, newDocPath, movedF
     } catch (error) { throw Error('第 ' + node.position.start.line + ' 行 ' + href + '：' + error.message); }
     expected.push(rewritten);
   }
-  if (attachment && rooted) throw Error('此文档配置了 typora-root-url，无法安全核对相对附件');
+  if (attachment && from === to) {
+    if (uncertainHeader) throw Error('无法安全识别 Front Matter，未列出附件');
+    if (rooted) throw Error('此文档配置了 typora-root-url，无法安全核对相对附件');
+  }
   if (!edits.length) return { text, count: 0, warnings: [...warnings], paths };
   edits.sort((a,b) => a.start - b.start);
+  // A wrapping link precedes its nested image in the AST but its destination comes last.
+  if (attachment) paths.sort((a,b) => (a.start ?? Infinity) - (b.start ?? Infinity));
   const chunks = []; let cursor = 0;
   for (const edit of edits) {
     if (edit.start < cursor) throw Error('目标源码范围重叠');
