@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="native/Resources/AppIcon.png" width="96" height="96" alt="">
+  <a href="native/Resources/AppIcon.png"><img src="docs/AppIcon-256.png" width="96" height="96" alt="REA Markdown 青蓝折带 R 图标"></a>
 </p>
 
 <h1 align="center">REA Markdown</h1>
