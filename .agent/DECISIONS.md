@@ -18,9 +18,15 @@
 
 0.34 的 `02cab5c` 替代 DEC-003。为使进程退出后仍能区分本批写入与外部改写，[批次日志](../native/WorkspaceBatchJournal.swift)保存原字节、写入意图与文件身份。失败或重启时逆序恢复，无法安全判定就保留现场。[0.34 验收](../docs/VALIDATION.md)记录了旧夹具副本的预期变更、进程终止及同内容换文件案例。断电与网络卷仍未覆盖。
 
+- **预检**　[普通替换条目](../native/WorkspaceReplace.swift) 的 `identity` 默认为空。写入前核对目标路径及原字节，`verify` 只在条目提供预期身份时才比较身份。同目录改名的引用修复条目会携带预览身份。普通替换预检不能据此保证检出同字节换文件。
+- **恢复**　写入前将待发布文件身份记入日志。对已进入 `.armed` 的条目逆序处理，磁盘摘要已等于原文时跳过回写。否则必须同时匹配本批输出摘要和身份（设备、inode、创建时间），再核占用、备份和回写前状态。无法确认时保留当前文件并报告。
+
 ## DEC-005 · 已确认 · 路径提交和正文修复分步
 
-0.35 的 `0bf8c32` 及 0.42 的 `ff72115` 先确认位置，再根据实际新路径复核并写入引用。文件身份或引用快照可能改变，正文沿用 DEC-004，失败保留实际位置并报告。见 [DocumentRename.commit](../native/DocumentRename.swift)、[工作空间引用](../native/WorkspaceMoveReferences.swift)、[0.35 只读目录验收](../docs/VALIDATION.md)。两步之间中断需人工核对。
+0.35 的 `0bf8c32` 及 0.42 的 `ff72115` 分步提交位置和引用修复。先验证引用计划，位置变更后按实际路径复核。失败保留实际位置并报告。见 [DocumentRename.commit](../native/DocumentRename.swift)、[工作空间引用](../native/WorkspaceMoveReferences.swift)、[0.35 只读目录验收](../docs/VALIDATION.md)。
+
+- **跨目录移动单篇文稿**　[DocumentStore.move](../native/DocumentStore.swift) 排他保存目标时已写入本稿的出站引用改写。本稿从入站修复批次排除。[moveCurrentDocument](../native/App.swift) 仅在确认旧源已移除后才应用其他文稿的入站修复，否则保留其原引用。
+- **同目录改名**　自链接可纳入修复批次。DEC-004 仅恢复入日志的改写，不能借此撤销移动或重置已单独保存的目标正文。中断后先查待恢复批次，再分别核对新旧位置、目标正文、其他文稿、附件和历史。
 
 ## DEC-006 · 已确认 · 源码撤销独立追踪行尾
 
@@ -36,7 +42,7 @@
 
 ## DEC-009 · 已确认 · 区分公式与 LaTeX 围栏
 
-`afbd74f` 的序列化用语言和附加信息区分公式，仍可能把显式围栏当公式。Crepe 将双美元块表示为没有围栏的 LaTeX 代码。0.47 的 `9f7e5b7` 引入 [isMathBlock](../src/fenced-code.js) 检查围栏属性，预览、保存和导出共用判定。见 [0.47 问题复现与回归](../docs/VALIDATION.md)。
+`afbd74f` 中序列化检查语言和 `meta`，[预览](../src/diagram-preview.js)与[导出](../src/export-document.js)的旧实现只看语言，可能把显式围栏当公式。Crepe 将双美元块表示为没有围栏的 LaTeX 代码。0.47 的 `9f7e5b7` 使预览、序列化和导出共用 [isMathBlock](../src/fenced-code.js)。须同时满足 `language.toLowerCase() === 'latex' && !fenced && !meta`。以布尔标志 `fenced` 区分显式围栏，`fence` 字符串有默认值，不能用其存在与否判断。见 [0.47 问题复现与回归](../docs/VALIDATION.md)。
 
 ## DEC-010 · 已确认 · 发布校验改按发布及附件 ID
 
