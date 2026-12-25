@@ -1,0 +1,357 @@
+{
+  "experiment": "project-memory-rebuild",
+  "skill_name": "project-memory",
+  "skill_version": "1.0.0",
+  "schema_version": 1,
+  "skill_source": {
+    "repository": "TheShyWR/skills",
+    "directory": "project-memory",
+    "commit": "83d143afad8d2cc0af819b2433cb33788a3b4cdd",
+    "load_method": "Pinned files loaded for this session via GitHub. No global installation.",
+    "git_blobs": {
+      "SKILL.md": "d64b3f02ef13f20becf8e966243e5a6b489bd317",
+      "references/records.md": "71fc2b8627f0b14c5503fb877c1829753d98c7f8",
+      "scripts/stats.py": "40ecd2f30b85b3ed0ccfbbf0cfc0b9780acaea04"
+    }
+  },
+  "project_version": "0.47.0",
+  "build_number": 49,
+  "source_commit": "d75e15fea07f5bb025122ce183ac63a099c4d30e",
+  "release_commit": "9f7e5b737c28ccd93df3edb849c21e835eecc297",
+  "branch_before": "main",
+  "head_before": "d75e15fea07f5bb025122ce183ac63a099c4d30e",
+  "remote_main": "d75e15fea07f5bb025122ce183ac63a099c4d30e",
+  "initial_worktree_clean": true,
+  "initial_untracked_non_ignored": [],
+  "post_release_delta": [
+    "README.md"
+  ],
+  "delivery_branch": "evaluation/project-memory-v1.0.0-0.47.0",
+  "release": {
+    "tag": "v0.47.0",
+    "tag_object": "57cfedb747131913b8ac4ddabe77514f06e9e6a6",
+    "github_release_id": 494532817,
+    "published_at": "2026-12-23T12:15:51Z",
+    "actions_run_id": 51329752154,
+    "zip_bytes": 5113730,
+    "zip_sha256": "da51161df6107e7b1fce4e771d9d695e5303d6098812ff7ce66639b674e593e2"
+  },
+  "started_at": "2026-12-24T12:42:53Z",
+  "finished_at": "2026-12-24T12:58:32Z",
+  "duration_seconds": 939,
+  "timing_scope": "UTC, first source lookup through evaluation data freeze, excluding subsequent commit, network delivery and remote confirmation.",
+  "model": "gpt-6.3-astra",
+  "reasoning_effort": "xhigh",
+  "model_source": "Codex active thread metadata. Runtime routing not independently observable.",
+  "context_compactions": null,
+  "actual_tokens": null,
+  "context_usage": null,
+  "environment": {
+    "os": "macOS 27.3",
+    "architecture": "arm64",
+    "git": "2.54.0",
+    "python": "3.9.6",
+    "node": "24.19.0"
+  },
+  "scope": {
+    "memory": "Markdown under .agent only. Excludes AGENTS.md, reused documents and evaluations.",
+    "startup": "Same read-only handoff check before and after. Raw UTF-8 bytes with original line endings. Read all listed files or specified 1-based inclusive lines once, including the external receipt. No Git/CLI output, other task-specific reads, reports or previous chats.",
+    "startup_bytes": "Measured bytes read in the stated scenario. Unknown for any historical session.",
+    "historical_session_startup_bytes": null,
+    "stats_startup_bytes": "Default three paths inside .agent only.",
+    "before_missing_directory_exit": 2,
+    "before_empty_directory_created_for_stats": true,
+    "existing_inventory": "Tracked root Markdown, docs files and LICENSE at source_commit.",
+    "existing_inventory_files": 13,
+    "existing_inventory_bytes": 829438,
+    "existing_inventory_detail": {
+      "AGENTS.md": 2694,
+      "CHANGELOG.md": 27949,
+      "LICENSE": 1078,
+      "README.md": 3856,
+      "THIRD_PARTY_NOTICES.md": 1122,
+      "docs/EXTENSIONS.md": 10224,
+      "docs/FILE_OPERATIONS.md": 18084,
+      "docs/PROGRESS.md": 33678,
+      "docs/RELEASING.md": 2988,
+      "docs/ROADMAP.md": 7302,
+      "docs/THIRD_PARTY_LICENSES.txt": 590287,
+      "docs/VALIDATION.md": 106356,
+      "docs/VERSIONS.md": 23820
+    },
+    "existing_markdown_files": 11,
+    "existing_markdown_bytes": 238073,
+    "reused_documents_bytes": 234257,
+    "repository_commits_reachable_from_source": 37,
+    "prior_threads_sampled": 8
+  },
+  "before": {
+    "memory_file_count": 0,
+    "memory_total_bytes": 0,
+    "startup_bytes": 13568,
+    "stats_startup_bytes": 0,
+    "startup_files_full_bytes": 153234,
+    "rules_and_core_bytes": 2694,
+    "rules_core_and_receipt_bytes": 3644,
+    "startup_files": {
+      "AGENTS.md": {
+        "full_bytes": 2694,
+        "read_bytes": 2694,
+        "lines_inclusive": "all"
+      },
+      "docs/PROGRESS.md": {
+        "full_bytes": 33678,
+        "read_bytes": 1055,
+        "lines_inclusive": [
+          [
+            1,
+            18
+          ]
+        ]
+      },
+      "docs/ROADMAP.md": {
+        "full_bytes": 7302,
+        "read_bytes": 3111,
+        "lines_inclusive": [
+          [
+            1,
+            8
+          ],
+          [
+            25,
+            43
+          ]
+        ]
+      },
+      "docs/VALIDATION.md": {
+        "full_bytes": 106356,
+        "read_bytes": 3504,
+        "lines_inclusive": [
+          [
+            1,
+            39
+          ]
+        ]
+      },
+      "package.json": {
+        "full_bytes": 1100,
+        "read_bytes": 1100,
+        "lines_inclusive": "all"
+      },
+      "native/Info.plist": {
+        "full_bytes": 1154,
+        "read_bytes": 1154,
+        "lines_inclusive": "all"
+      },
+      "publication-receipt.json": {
+        "full_bytes": 950,
+        "read_bytes": 950,
+        "lines_inclusive": "all"
+      }
+    },
+    "stats_py": {
+      "count": 0,
+      "files": {},
+      "markdown_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "missing_startup": [
+        "CONSTRAINTS.md",
+        "HANDOFF.md",
+        "PROJECT.md"
+      ],
+      "skill": "1.0.0",
+      "skipped_links": [],
+      "startup_bytes": 0,
+      "supported_schema": 1,
+      "total_bytes": 0
+    }
+  },
+  "after": {
+    "memory_file_count": 10,
+    "memory_total_bytes": 23420,
+    "startup_bytes": 18635,
+    "stats_startup_bytes": 3863,
+    "startup_files_full_bytes": 158301,
+    "rules_and_core_bytes": 7761,
+    "rules_core_and_receipt_bytes": 8711,
+    "startup_files": {
+      "AGENTS.md": {
+        "full_bytes": 3898,
+        "read_bytes": 3898,
+        "lines_inclusive": "all"
+      },
+      "docs/PROGRESS.md": {
+        "full_bytes": 33678,
+        "read_bytes": 1055,
+        "lines_inclusive": [
+          [
+            1,
+            18
+          ]
+        ]
+      },
+      "docs/ROADMAP.md": {
+        "full_bytes": 7302,
+        "read_bytes": 3111,
+        "lines_inclusive": [
+          [
+            1,
+            8
+          ],
+          [
+            25,
+            43
+          ]
+        ]
+      },
+      "docs/VALIDATION.md": {
+        "full_bytes": 106356,
+        "read_bytes": 3504,
+        "lines_inclusive": [
+          [
+            1,
+            39
+          ]
+        ]
+      },
+      "package.json": {
+        "full_bytes": 1100,
+        "read_bytes": 1100,
+        "lines_inclusive": "all"
+      },
+      "native/Info.plist": {
+        "full_bytes": 1154,
+        "read_bytes": 1154,
+        "lines_inclusive": "all"
+      },
+      "publication-receipt.json": {
+        "full_bytes": 950,
+        "read_bytes": 950,
+        "lines_inclusive": "all"
+      },
+      ".agent/PROJECT.md": {
+        "full_bytes": 1542,
+        "read_bytes": 1542,
+        "lines_inclusive": "all"
+      },
+      ".agent/CONSTRAINTS.md": {
+        "full_bytes": 1142,
+        "read_bytes": 1142,
+        "lines_inclusive": "all"
+      },
+      ".agent/HANDOFF.md": {
+        "full_bytes": 1179,
+        "read_bytes": 1179,
+        "lines_inclusive": "all"
+      }
+    },
+    "stats_py": {
+      "count": 10,
+      "files": {
+        "ARCHITECTURE.md": 4928,
+        "CONSTRAINTS.md": 1142,
+        "DECISIONS.md": 4809,
+        "HANDOFF.md": 1179,
+        "KNOWN_ISSUES.md": 1821,
+        "MEMORY_GAPS.md": 2826,
+        "PROJECT.md": 1542,
+        "REQUIREMENTS.md": 2420,
+        "history/0.47.0-baseline.md": 2375,
+        "history/CHANGES.md": 378
+      },
+      "markdown_sha256": "468356b6ba09c279f035743da6ddb830d1f582078fc2b65688c19defb3414b85",
+      "missing_startup": [],
+      "skill": "1.0.0",
+      "skipped_links": [],
+      "startup_bytes": 3863,
+      "supported_schema": 1,
+      "total_bytes": 23420
+    }
+  },
+  "created_files": [
+    ".agent/ARCHITECTURE.md",
+    ".agent/CONSTRAINTS.md",
+    ".agent/DECISIONS.md",
+    ".agent/HANDOFF.md",
+    ".agent/KNOWN_ISSUES.md",
+    ".agent/MEMORY_GAPS.md",
+    ".agent/PROJECT.md",
+    ".agent/REQUIREMENTS.md",
+    ".agent/history/0.47.0-baseline.md",
+    ".agent/history/CHANGES.md",
+    "evaluations/project-memory/v1.0.0/0.47.0/01-rebuild.md",
+    "evaluations/project-memory/v1.0.0/0.47.0/feedback.md",
+    "evaluations/project-memory/v1.0.0/0.47.0/metrics.json"
+  ],
+  "modified_files": [
+    "AGENTS.md"
+  ],
+  "reused_documents": [
+    "CHANGELOG.md",
+    "README.md",
+    "docs/EXTENSIONS.md",
+    "docs/FILE_OPERATIONS.md",
+    "docs/PROGRESS.md",
+    "docs/RELEASING.md",
+    "docs/ROADMAP.md",
+    "docs/VALIDATION.md",
+    "docs/VERSIONS.md"
+  ],
+  "confirmed_decisions": 9,
+  "superseded_decisions": 2,
+  "unresolved_conflicts": 1,
+  "memory_gaps": 5,
+  "conflicts_included_in_memory_gaps": true,
+  "broken_references": 0,
+  "reference_scope": "Markdown links in .agent and AGENTS.md. Relative paths checked in tree. External GitHub targets verified by object or API.",
+  "local_link_occurrences": 143,
+  "distinct_local_targets": 59,
+  "distinct_external_targets": 7,
+  "idempotency_passed": true,
+  "idempotency": {
+    "modes": [
+      "update",
+      "release"
+    ],
+    "scope": "Two checks of the same facts in a single session, before writing evaluations. Includes untracked .agent and tracked AGENTS.md.",
+    "first_markdown_sha256": "468356b6ba09c279f035743da6ddb830d1f582078fc2b65688c19defb3414b85",
+    "repeat_markdown_sha256": "468356b6ba09c279f035743da6ddb830d1f582078fc2b65688c19defb3414b85",
+    "first_manifest_sha256": "28af00209e6f4da958bf3c987c4e658f6bbe0016c885907c1fab00510729de40",
+    "repeat_manifest_sha256": "28af00209e6f4da958bf3c987c4e658f6bbe0016c885907c1fab00510729de40",
+    "manifest_format": "SHA-256 of sorted lines of lowercase file SHA-256, two spaces, relative path, LF. AGENTS.md and .agent Markdown files.",
+    "file_count_compared": 11,
+    "untracked_count": 10,
+    "unchanged_mtimes": true,
+    "unchanged_git_state": true,
+    "stats_only_unchanged": true,
+    "decision_ids": [
+      "DEC-001",
+      "DEC-002",
+      "DEC-003",
+      "DEC-004",
+      "DEC-005",
+      "DEC-006",
+      "DEC-007",
+      "DEC-008",
+      "DEC-009",
+      "DEC-010",
+      "DEC-011"
+    ],
+    "gap_ids": [
+      "GAP-001",
+      "GAP-002",
+      "GAP-003",
+      "GAP-004",
+      "GAP-005"
+    ],
+    "baseline_count": 1,
+    "change_event_count": 1,
+    "agents_section_count": 1
+  },
+  "limitations": [
+    "No independent blind test or source audit in this session.",
+    "Selected source paths and accessible historical summaries only. Missing or compressed material cannot be reconstructed reliably.",
+    "Existing release evidence and archived bytes rechecked. No new build, product testing or asset download.",
+    "Conditional startup ranges were replayed. Historical reads, actual token use and compaction count are unavailable.",
+    "One unresolved BOM mode discrepancy. External verification materials are intentionally excluded."
+  ]
+}
