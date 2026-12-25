@@ -1,6 +1,6 @@
 # 模块与数据流
 
-按 v0.47.0 提交 `9f7e5b7` 静态核对。下列函数名是定位入口，运行证据另查[验收记录](../docs/VALIDATION.md)。
+基于 v0.47.0 提交 `9f7e5b7`，文件附件更新至候选版 `6eb26b7`。下列函数名是定位入口，运行证据另查[验收记录](../docs/VALIDATION.md)。
 
 ## 应用、窗口与桥接
 
@@ -20,6 +20,7 @@
 
 - **读取与复制**　[ImageAssets.resolve](../native/ImageAssets.swift) 校验当前文稿上下文并解析本地 URL。[imageTransferPlan](../src/image-transfer.js) 使用语法树收集图片、引用定义和规范尺寸标签。复杂 HTML 或文首配置可能阻止自动复制，见下条。[ImageTransfer.save](../native/ImageTransfer.swift) 排他创建并复验新文件与复用文件，之后保存正文。出错时只尝试移除标识和字节仍符合的本次新文件。能显示图片不能证明它允许被迁移。
 - **文首配置与附件**　识别到图片来源且文首匹配 `---` 或 `+++` 标记时，复制计划报告限制。[跨目录另存](../native/App.swift) 若勾选复制本地图片，遇此问题会拒绝自动复制。移动时，[引用规划](../src/move-references.js) 提醒人工核对 YAML/TOML 路径。文首含 `typora-root-url` 且需改写相对目标时，拒绝推断路径。导出的标量白名单不会授予额外文件访问权。
+- **独立附件管理**　[前端操作](../src/main.js)用 [planMoveReferences](../src/move-references.js) 的 attachment 模式识别当前稿引用。[LocalAttachment](../native/LocalAttachments.swift) 限定工作空间和文件类型，AttachmentChange 区分排他移动和重新关联。工作空间规划携带地址范围，原生复核区间外字节，记录文稿身份并通过原批次日志写入。见 [DEC-012](DECISIONS.md) 与[恢复说明](../docs/FILE_OPERATIONS.md)。
 - **改名与移动**　[MoveReferencesBridge](../native/MoveReferencesBridge.swift) 对接 [planMoveReferences](../src/move-references.js)。先区分引用所在文档的位置变化和引用目标的位置变化，再按源码范围改写并重新解析。[WorkspaceMoveReferences](../native/WorkspaceMoveReferences.swift) 在位置提交前验证，之后应用修复。[DocumentRename.commit](../native/DocumentRename.swift) 与 `moveCurrentDocument` 各自处理失败。路径变更和正文回滚的界线见 [DEC-005](DECISIONS.md)。
 - **两种搜索**　文内正则由 [Worker](../src/document-regex-worker.js) 调用 [regexMatches](../src/document-regex.js)，源码用文本框坐标，排版用 [documentRuns](../src/search.js)。主线程终止过期任务，超时为 1500 毫秒。[WorkspaceSearch](../native/WorkspaceSearch.swift) 用原生正则逐行查磁盘快照。[WorkspaceReplacement](../native/WorkspaceReplace.swift) 拒绝跳过或截断的预览，命中文件累计输入和替换输出各限 20 MiB。[WorkspaceBatchJournal](../native/WorkspaceBatchJournal.swift) 负责备份、逐项写入、逆序回滚及恢复。预检和回滚的身份条件见 [DEC-004](DECISIONS.md)。全部保存的窗口协调另走 `handleWindows`。
 

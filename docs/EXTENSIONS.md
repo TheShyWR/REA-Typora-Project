@@ -1,6 +1,6 @@
 # 扩展语法支持边界
 
-本项目以本机 macOS Typora 1.9.4 / 7260 为基准独立实现。下表汇总截至 0.47.0 的支持范围。尺寸图片的 HTML 白名单见 [FILE_OPERATIONS.md](FILE_OPERATIONS.md)。
+本项目以本机 macOS Typora 1.9.4 / 7260 为基准独立实现。下表汇总截至 0.48.0 候选版的支持范围。尺寸图片的 HTML 白名单见 [FILE_OPERATIONS.md](FILE_OPERATIONS.md)。
 
 | 项目 | 当前支持 | 仍有差异或未覆盖 |
 |---|---|---|
