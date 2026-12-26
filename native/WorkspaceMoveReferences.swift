@@ -41,6 +41,90 @@ struct MoveReferencePathCheck: Hashable {
         for value in paths { try inspector.check(try Self(value), oldDoc:oldDoc, newDoc:newDoc) }
     }
 
+    // Never resolve an arbitrary Markdown URL through the filesystem. Inspect one
+    // component at a time, projecting link text only inside the selected root.
+    func checkAttachment(root:URL, source:URL, target:URL, document:String, live:Bool = false) throws {
+        let prefix = root.path + "/"
+        func matches(_ path:String) -> Bool {
+            path.caseInsensitiveCompare(source.path) == .orderedSame ||
+                path.caseInsensitiveCompare(target.path) == .orderedSame
+        }
+        let detail = document + "\n" + oldTraversal
+        if live && matches(oldTarget) {
+            throw ImageAssets.failure("其他窗口引用了原附件或目标路径，请先处理并关闭相关文稿或副本：" + detail)
+        }
+        let unsafe = ImageAssets.failure("附件引用涉及别名或无法安全核对的路径，请先检查文稿和地址：" + detail)
+        // An out-of-scope link may spell a path back into this workspace.
+        // Reject that ambiguity using names alone, without probing the outside path.
+        func checkExit(_ spelling:String) throws {
+            var components = [Substring]()
+            for part in spelling.split(separator:"/") where part != "." {
+                if part == ".." { _ = components.popLast() }
+                else { components.append(part) }
+            }
+            let projected = "/" + components.joined(separator:"/")
+            if projected.lowercased().hasPrefix(prefix.lowercased()) { throw unsafe }
+        }
+        func inspect(_ traversal:String, expected:String) throws {
+            guard traversal.hasPrefix(prefix) else {
+                if changed { throw unsafe }
+                return
+            }
+            var pending = Array(traversal.dropFirst(prefix.count).split(separator:"/").reversed())
+            var parts = [Substring](), hops = 0
+            while let part = pending.popLast() {
+                if part == "." { continue }
+                if part == ".." {
+                    guard parts.popLast() != nil else {
+                        if changed || matches(expected) { throw unsafe }
+                        if hops > 0 { try checkExit(prefix + "../" + pending.reversed().joined(separator:"/")) }
+                        return
+                    }
+                    continue
+                }
+                let parent = prefix + parts.joined(separator:"/")
+                let fd = open(parent,O_EVTONLY | O_DIRECTORY | O_NOFOLLOW_ANY)
+                if fd < 0 {
+                    guard errno == ENOENT else { throw unsafe }
+                    parts.append(part); continue
+                }
+                defer { close(fd) }
+                var info = stat()
+                if fstatat(fd,String(part),&info,AT_SYMLINK_NOFOLLOW) != 0 {
+                    guard errno == ENOENT else { throw unsafe }
+                } else if info.st_mode & S_IFMT == S_IFLNK {
+                    guard !changed, hops < 32 else { throw unsafe }
+                    hops += 1
+                    var buffer = [UInt8](repeating:0,count:Int(PATH_MAX))
+                    let count = readlinkat(fd,String(part),&buffer,buffer.count)
+                    guard count > 0, count < buffer.count,
+                          var link = String(bytes:buffer.prefix(count),encoding:.utf8) else { throw unsafe }
+                    if link.hasPrefix("/") {
+                        link = systemPath(link)
+                        if link == root.path { link += "/" }
+                        guard link.hasPrefix(prefix) else {
+                            try checkExit(link + "/" + pending.reversed().joined(separator:"/"))
+                            return
+                        }
+                        parts.removeAll()
+                        link.removeFirst(prefix.count)
+                    }
+                    pending.append(contentsOf:link.split(separator:"/").reversed())
+                    continue
+                }
+                parts.append(part)
+            }
+            let actual = prefix + parts.joined(separator:"/")
+            if hops > 0 {
+                if matches(actual) || matches(expected) { throw unsafe }
+            } else if actual != expected || (!changed && actual.caseInsensitiveCompare(source.path) == .orderedSame) {
+                throw unsafe
+            }
+        }
+        try inspect(oldTraversal,expected:oldTarget)
+        if changed { try inspect(newTraversal,expected:newTarget) }
+    }
+
     struct Inspector {
         let source: URL, target: URL, directory: Bool
         private var cache: [String:(redirected: Bool, alias: Bool)] = [:]
@@ -220,23 +304,10 @@ struct WorkspaceMoveReferences {
         for doc in checks {
             for path in doc.paths {
                 if attachment {
-                    let prefix = root.path + "/"
-                    // Do not probe unrelated targets outside the selected workspace.
-                    guard path.oldTarget.hasPrefix(prefix) else {
-                        if path.changed { throw ImageAssets.failure("附件引用越出工作空间。") }
-                        continue
-                    }
-                    if !path.changed && path.oldTarget.caseInsensitiveCompare(source.path) != .orderedSame { continue }
-                    for traversal in [path.oldTraversal,path.newTraversal] {
-                        var depth = 0
-                        guard traversal.hasPrefix(prefix) else { throw ImageAssets.failure("附件引用越出工作空间。") }
-                        for part in traversal.dropFirst(prefix.count).split(separator:"/") where part != "." {
-                            depth += part == ".." ? -1 : 1
-                            if depth < 0 { throw ImageAssets.failure("附件引用绕出工作空间：" + doc.old.path) }
-                        }
-                    }
+                    try path.checkAttachment(root:root,source:source,target:target,document:doc.old.path)
+                } else {
+                    try inspector.check(path,oldDoc:doc.old,newDoc:doc.new)
                 }
-                try inspector.check(path,oldDoc:doc.old,newDoc:doc.new)
             }
         }
     }

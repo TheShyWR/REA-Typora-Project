@@ -132,10 +132,7 @@ extension EditorWindow {
             guard let values = response as? [[String:Any]] else { throw unavailable }
             for value in values {
                 let path = try MoveReferencePathCheck(value)
-                if path.oldTarget.caseInsensitiveCompare(change.source.url.path) == .orderedSame ||
-                    path.oldTarget.caseInsensitiveCompare(change.target.url.path) == .orderedSame {
-                    throw ImageAssets.failure("其他窗口引用了原附件或目标路径，请先处理并关闭相关文稿或副本：" + title + "\n" + path.oldTraversal)
-                }
+                try path.checkAttachment(root:change.root,source:change.source.url,target:change.target.url,document:title,live:true)
             }
         }
         let latest = owner.editors.filter { $0 !== self }
