@@ -10,9 +10,9 @@ extension EditorWindow {
         return result
     }
 
-    @MainActor func prepareWorkspaceMoveReferences(root:URL, source:URL, target:URL, directory:Bool) async throws -> WorkspaceMoveReferences {
+    @MainActor func prepareWorkspaceMoveReferences(root:URL, source:URL, target:URL, directory:Bool, attachment:Bool = false) async throws -> WorkspaceMoveReferences {
         let documents = try await Task.detached(priority:.userInitiated) {
-            try WorkspaceMoveReferences.documents(root:root,source:source,target:target,directory:directory)
+            try WorkspaceMoveReferences.documents(root:root,source:source,target:target,directory:directory,attachment:attachment)
         }.value
         var results = [[String:Any]](), start = 0, pathCount = 0, pathBytes = 0
         // Limit each message as well as the overall scan; a single document can be 2 MiB.
@@ -22,8 +22,8 @@ extension EditorWindow {
                 total += documents[end].bytes.count; end += 1
             }
             let batch = documents[start..<end].map(\.argument)
-            let value = try await requestMovePlan("window.__nativePlanMoveReferences(documents, movedFrom, movedTo, directory)",
-                arguments:["documents":batch,"movedFrom":source.path,"movedTo":target.path,"directory":directory])
+            let value = try await requestMovePlan("window.__nativePlanMoveReferences(documents, movedFrom, movedTo, directory, attachment)",
+                arguments:["documents":batch,"movedFrom":source.path,"movedTo":target.path,"directory":directory,"attachment":attachment])
             guard let planned = value as? [[String:Any]], planned.count == batch.count else {
                 throw ImageAssets.failure("工作空间引用规划响应无效。")
             }
@@ -35,6 +35,6 @@ extension EditorWindow {
             }
             results.append(contentsOf:planned); start = end
         }
-        return try WorkspaceMoveReferences(root:root,source:source,target:target,directory:directory,documents:documents,results:results)
+        return try WorkspaceMoveReferences(root:root,source:source,target:target,directory:directory,documents:documents,results:results,attachment:attachment)
     }
 }

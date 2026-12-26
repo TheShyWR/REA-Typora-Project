@@ -118,11 +118,13 @@ function collect(text, tree) {
 
 // oldDocPath/newDocPath are the containing file's paths. movedFrom/movedTo
 // describe the item being moved, which may be a different file or a directory.
-export function planMoveReferences(text, parse, { oldDocPath, newDocPath, movedFrom, movedTo, directory = false, copiedSources = [] }) {
+export function planMoveReferences(text, parse, { oldDocPath, newDocPath, movedFrom, movedTo, directory = false, copiedSources = [], attachment = false }) {
   if (![oldDocPath,newDocPath,movedFrom,movedTo].every(p => typeof p === 'string' && p.startsWith('/'))) throw Error('移动引用需要绝对文件路径');
   const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
   const source = text.slice(bom.length);
-  const { links, warnings, rooted, imageIds, linkIds } = collect(source, parse(source));
+  const tree = parse(source);
+  const { links, warnings, rooted, imageIds, linkIds } = collect(source, tree);
+  const uncertainHeader = /^(?:---|\+\+\+)[ \t]*(?:\r|\n)/.test(source) && !['yaml', 'toml'].includes(tree.children[0]?.type);
   const oldDir = absolute(parent(oldDocPath)), newDir = absolute(parent(newDocPath));
   const from = absolute(movedFrom), to = absolute(movedTo);
   const copied = new Set(copiedSources);
@@ -130,6 +132,10 @@ export function planMoveReferences(text, parse, { oldDocPath, newDocPath, movedF
   let pathSize = 0;
   for (const entry of links) {
     const { node, href, span, first, sized } = entry;
+    if (attachment && node.type === 'definition' && (!first || !(imageIds.has(node.identifier) || linkIds.has(node.identifier)))) {
+      expected.push(href);
+      continue;
+    }
     let rewritten = href;
     try {
       const parts = localParts(href);
@@ -153,6 +159,7 @@ export function planMoveReferences(text, parse, { oldDocPath, newDocPath, movedF
           newTarget = defaultTarget;
         }
         if (newTarget !== defaultTarget) {
+          if (uncertainHeader) throw Error('无法安全识别 Front Matter，未改写引用');
           if (rooted) throw Error('此文档配置了 typora-root-url，无法推断相对路径');
           if (!span) throw Error('解析器未提供目标地址的源码位置');
           const raw = source.slice(...span);
@@ -172,13 +179,28 @@ export function planMoveReferences(text, parse, { oldDocPath, newDocPath, movedF
         const newTraversal = join(newDir, result.decoded);
         pathSize += oldTarget.length + newTarget.length + href.length + rewritten.length + oldTraversal.length + newTraversal.length;
         if (paths.length >= 10000 || pathSize > 4 * 1024 * 1024) throw Error('单文档引用核查超过 10000 条或 4 Mi UTF-16 单元');
-        paths.push({ oldTarget, newTarget, source: href, rewritten, oldTraversal, newTraversal });
+        const path = { oldTarget, newTarget, source: href, rewritten, oldTraversal, newTraversal };
+        if (attachment) {
+          path.kind = isImage ? 'image' : 'link';
+          if (rewritten !== href) {
+            path.start = String(span[0] + bom.length);
+            path.end = String(span[1] + bom.length);
+            path.value = edits.at(-1).value;
+          }
+        }
+        paths.push(path);
       }
     } catch (error) { throw Error('第 ' + node.position.start.line + ' 行 ' + href + '：' + error.message); }
     expected.push(rewritten);
   }
+  if (attachment && from === to) {
+    if (uncertainHeader) throw Error('无法安全识别 Front Matter，未列出附件');
+    if (rooted) throw Error('此文档配置了 typora-root-url，无法安全核对相对附件');
+  }
   if (!edits.length) return { text, count: 0, warnings: [...warnings], paths };
   edits.sort((a,b) => a.start - b.start);
+  // A wrapping link precedes its nested image in the AST but its destination comes last.
+  if (attachment) paths.sort((a,b) => (a.start ?? Infinity) - (b.start ?? Infinity));
   const chunks = []; let cursor = 0;
   for (const edit of edits) {
     if (edit.start < cursor) throw Error('目标源码范围重叠');

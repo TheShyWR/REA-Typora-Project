@@ -170,7 +170,8 @@ struct WorkspaceBatchJournal {
         }
         guard try read(entry.url) == entry.before else { throw ImageAssets.failure("预览后文件已变化") }
     }
-    func apply(_ plan: WorkspaceReplacement, checkTarget: (URL) throws -> Void) throws -> [String] {
+    func apply(_ plan: WorkspaceReplacement, verifyForward: (_ final:Bool) throws -> Void = { _ in },
+               checkTarget: (URL) throws -> Void) throws -> [String] {
         if plan.entries.isEmpty { return [] }
         return try locked {
             guard !fm.fileExists(atPath:pending.path) else {
@@ -219,6 +220,7 @@ struct WorkspaceBatchJournal {
                         },verifyTarget:{
                             try checkTarget(entry.url)
                             try verify(entry)
+                            try verifyForward(false)
                         })
                     } catch {
                         // rename is the last throwing operation in publish. A returned
@@ -231,6 +233,8 @@ struct WorkspaceBatchJournal {
                     }
                     completed.append(entry.url.path)
                 }
+                // Keep rollback available until the attachment has passed its final digest check.
+                try verifyForward(true)
                 try finish()
                 return completed
             } catch {

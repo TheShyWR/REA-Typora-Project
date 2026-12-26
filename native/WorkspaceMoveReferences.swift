@@ -41,6 +41,90 @@ struct MoveReferencePathCheck: Hashable {
         for value in paths { try inspector.check(try Self(value), oldDoc:oldDoc, newDoc:newDoc) }
     }
 
+    // Never resolve an arbitrary Markdown URL through the filesystem. Inspect one
+    // component at a time, projecting link text only inside the selected root.
+    func checkAttachment(root:URL, source:URL, target:URL, document:String, live:Bool = false) throws {
+        let prefix = root.path + "/"
+        func matches(_ path:String) -> Bool {
+            path.caseInsensitiveCompare(source.path) == .orderedSame ||
+                path.caseInsensitiveCompare(target.path) == .orderedSame
+        }
+        let detail = document + "\n" + oldTraversal
+        if live && matches(oldTarget) {
+            throw ImageAssets.failure("其他窗口引用了原附件或目标路径，请先处理并关闭相关文稿或副本：" + detail)
+        }
+        let unsafe = ImageAssets.failure("附件引用涉及别名或无法安全核对的路径，请先检查文稿和地址：" + detail)
+        // An out-of-scope link may spell a path back into this workspace.
+        // Reject that ambiguity using names alone, without probing the outside path.
+        func checkExit(_ spelling:String) throws {
+            var components = [Substring]()
+            for part in spelling.split(separator:"/") where part != "." {
+                if part == ".." { _ = components.popLast() }
+                else { components.append(part) }
+            }
+            let projected = "/" + components.joined(separator:"/")
+            if projected.lowercased().hasPrefix(prefix.lowercased()) { throw unsafe }
+        }
+        func inspect(_ traversal:String, expected:String) throws {
+            guard traversal.hasPrefix(prefix) else {
+                if changed { throw unsafe }
+                return
+            }
+            var pending = Array(traversal.dropFirst(prefix.count).split(separator:"/").reversed())
+            var parts = [Substring](), hops = 0
+            while let part = pending.popLast() {
+                if part == "." { continue }
+                if part == ".." {
+                    guard parts.popLast() != nil else {
+                        if changed || matches(expected) { throw unsafe }
+                        if hops > 0 { try checkExit(prefix + "../" + pending.reversed().joined(separator:"/")) }
+                        return
+                    }
+                    continue
+                }
+                let parent = prefix + parts.joined(separator:"/")
+                let fd = open(parent,O_EVTONLY | O_DIRECTORY | O_NOFOLLOW_ANY)
+                if fd < 0 {
+                    guard errno == ENOENT else { throw unsafe }
+                    parts.append(part); continue
+                }
+                defer { close(fd) }
+                var info = stat()
+                if fstatat(fd,String(part),&info,AT_SYMLINK_NOFOLLOW) != 0 {
+                    guard errno == ENOENT else { throw unsafe }
+                } else if info.st_mode & S_IFMT == S_IFLNK {
+                    guard !changed, hops < 32 else { throw unsafe }
+                    hops += 1
+                    var buffer = [UInt8](repeating:0,count:Int(PATH_MAX))
+                    let count = readlinkat(fd,String(part),&buffer,buffer.count)
+                    guard count > 0, count < buffer.count,
+                          var link = String(bytes:buffer.prefix(count),encoding:.utf8) else { throw unsafe }
+                    if link.hasPrefix("/") {
+                        link = systemPath(link)
+                        if link == root.path { link += "/" }
+                        guard link.hasPrefix(prefix) else {
+                            try checkExit(link + "/" + pending.reversed().joined(separator:"/"))
+                            return
+                        }
+                        parts.removeAll()
+                        link.removeFirst(prefix.count)
+                    }
+                    pending.append(contentsOf:link.split(separator:"/").reversed())
+                    continue
+                }
+                parts.append(part)
+            }
+            let actual = prefix + parts.joined(separator:"/")
+            if hops > 0 {
+                if matches(actual) || matches(expected) { throw unsafe }
+            } else if actual != expected || (!changed && actual.caseInsensitiveCompare(source.path) == .orderedSame) {
+                throw unsafe
+            }
+        }
+        try inspect(oldTraversal,expected:oldTarget)
+        if changed { try inspect(newTraversal,expected:newTarget) }
+    }
+
     struct Inspector {
         let source: URL, target: URL, directory: Bool
         private var cache: [String:(redirected: Bool, alias: Bool)] = [:]
@@ -100,8 +184,10 @@ struct WorkspaceMoveReferences {
         let old: URL, new: URL, paths: [MoveReferencePathCheck]
     }
     let root: URL, source: URL, target: URL, directory: Bool
+    private let attachment: Bool
     let count: Int
     let warnings: [String]
+    var targetAlreadyReferenced: Bool { checks.contains { doc in doc.paths.contains { $0.oldTarget.caseInsensitiveCompare(target.path) == .orderedSame } } }
     var changedPaths: [String] { plan.entries.map { $0.url.path } }
     var preview: [String] {
         plan.entries.map { $0.url.path + "（\($0.count) 处）\n" + $0.example }
@@ -124,7 +210,7 @@ struct WorkspaceMoveReferences {
         !directory && source.deletingLastPathComponent().path == target.deletingLastPathComponent().path
     }
 
-    static func documents(root:URL, source:URL, target:URL, directory:Bool) throws -> [Document] {
+    static func documents(root:URL, source:URL, target:URL, directory:Bool, attachment:Bool = false) throws -> [Document] {
         let prefix = root.path == "/" ? "/" : root.path + "/"
         if directory && (!source.path.hasPrefix(prefix) || !target.path.hasPrefix(prefix) ||
             target.path == source.path || target.path.hasPrefix(source.path + "/")) {
@@ -148,13 +234,14 @@ struct WorkspaceMoveReferences {
         guard stats.skipped == 0 && stats.limit.isEmpty else {
             throw ImageAssets.failure("引用扫描有跳过或截断，请缩小工作空间后重试。\n" + stats.limit + " 跳过 \(stats.skipped) 项。")
         }
-        if rename && !documents.contains(where:{ $0.old.path == source.path }) {
+        if rename && !attachment && !documents.contains(where:{ $0.old.path == source.path }) {
             throw ImageAssets.failure("扫描未包含当前文档，无法核对改名引用。")
         }
         return documents.sorted { $0.old.path < $1.old.path }
     }
 
-    init(root:URL, source:URL, target:URL, directory:Bool, documents:[Document], results:[[String:Any]]) throws {
+    init(root:URL, source:URL, target:URL, directory:Bool, documents:[Document], results:[[String:Any]], attachment:Bool = false) throws {
+        self.attachment = attachment
         self.root = root; self.source = source; self.target = target; self.directory = directory
         let rename = Self.isRename(source,target,directory)
         guard documents.count == results.count else { throw ImageAssets.failure("引用扫描结果数量不一致。") }
@@ -167,7 +254,7 @@ struct WorkspaceMoveReferences {
             }
             originals[doc.old.path] = Snapshot(doc)
             let paths = try values.map(MoveReferencePathCheck.init)
-            if rename {
+            if rename || attachment {
                 let changes = paths.filter(\.changed)
                 let newline: (UInt8) -> Bool = { $0 == 10 || $0 == 13 }
                 guard changes.count == edits, (edits == 0) == text.utf8.elementsEqual(doc.text.utf8),
@@ -175,6 +262,21 @@ struct WorkspaceMoveReferences {
                       changes.allSatisfy({ $0.oldTarget == source.path && $0.newTarget == target.path }) else {
                     throw ImageAssets.failure("改名引用与预览不一致：" + doc.old.path)
                 }
+            }
+            if attachment && edits > 0 {
+                // Verify every unchanged byte independently of the rendered document.
+                let original = doc.text as NSString
+                var cursor = 0, rebuilt = ""
+                for (path, value) in zip(paths,values) where path.changed {
+                    guard let start = Int(value["start"] as? String ?? ""), let end = Int(value["end"] as? String ?? ""),
+                          cursor <= start, start < end, end <= original.length, let replacement = value["value"] as? String else {
+                        throw ImageAssets.failure("附件地址范围无效：" + doc.old.path)
+                    }
+                    rebuilt += original.substring(with:NSRange(location:cursor,length:start-cursor)) + replacement
+                    cursor = end
+                }
+                rebuilt += original.substring(from:cursor)
+                guard rebuilt.utf8.elementsEqual(text.utf8) else { throw ImageAssets.failure("引用之外的正文发生变化：" + doc.old.path) }
             }
             if !paths.isEmpty { inspected.append(Checks(old:doc.old,new:doc.new,paths:paths)) }
             warnings += notes.map { doc.old.path + "：" + $0 }
@@ -188,7 +290,7 @@ struct WorkspaceMoveReferences {
             }
             let example = values.first { ($0["source"] as? String) != ($0["rewritten"] as? String) }
             let before = example?["source"] as? String ?? "", after = example?["rewritten"] as? String ?? ""
-            let identity = rename ? doc.identity : nil
+            let identity = rename || attachment ? doc.identity : nil
             entries.append(.init(url:doc.new,before:doc.bytes,after:text,count:edits,example:before + " → " + after,identity:identity))
             output[doc.new.path] = bytes; changed.append(doc.old)
         }
@@ -200,7 +302,13 @@ struct WorkspaceMoveReferences {
     private func checkTraversals() throws {
         var inspector = MoveReferencePathCheck.Inspector(source:source,target:target,directory:directory)
         for doc in checks {
-            for path in doc.paths { try inspector.check(path,oldDoc:doc.old,newDoc:doc.new) }
+            for path in doc.paths {
+                if attachment {
+                    try path.checkAttachment(root:root,source:source,target:target,document:doc.old.path)
+                } else {
+                    try inspector.check(path,oldDoc:doc.old,newDoc:doc.new)
+                }
+            }
         }
     }
     func validateBeforeMove(recoveryDirectory:URL, checkTarget:(URL)throws->Void) throws {
@@ -209,7 +317,7 @@ struct WorkspaceMoveReferences {
            !plan.entries.isEmpty || pending.files.contains(where:{ mappedPath($0.path,from:source.path,to:target.path,directory:directory) != $0.path }) {
             throw ImageAssets.failure("工作空间仍有待处理的批量恢复，请先核对恢复记录。")
         }
-        let latest = try Self.documents(root:root,source:source,target:target,directory:directory)
+        let latest = try Self.documents(root:root,source:source,target:target,directory:directory,attachment:attachment)
         guard latest.count == fingerprints.count,
               latest.allSatisfy({ fingerprints[$0.old.path] == Snapshot($0) }) else {
             throw ImageAssets.failure("规划期间工作空间的文档清单、标识或内容发生变化，请重新预览。")
@@ -218,8 +326,9 @@ struct WorkspaceMoveReferences {
         for old in oldChanged { try checkTarget(old) }
         for entry in plan.entries { try checkTarget(entry.url) }
     }
-    func apply(recoveryDirectory:URL, checkTarget:(URL)throws->Void) throws -> [String] {
-        try plan.apply(historyRoot:recoveryDirectory,checkTarget:checkTarget)
+    func apply(recoveryDirectory:URL, verifyForward: (_ final:Bool) throws -> Void = { _ in },
+               checkTarget:(URL)throws->Void) throws -> [String] {
+        try WorkspaceBatchJournal(recoveryDirectory:recoveryDirectory).apply(plan,verifyForward:verifyForward,checkTarget:checkTarget)
     }
     func expectedBytes(at newURL:URL) -> Data? { outputBytes[newURL.path] }
 }

@@ -5,6 +5,7 @@ import Darwin
 final class ImageTransfer {
     private let target: URL
     private let root: URL
+    private var originals: [(URL,Data)] = []
     private var entries: [(URL,Data)] = []
     private var reused: [(URL,Data)] = []
     private var createdFiles: [(url:URL, device:dev_t, inode:ino_t, expected:Data)] = []
@@ -39,6 +40,7 @@ final class ImageTransfer {
             let data: Data
             do { data = try ImageAssets.inspect(resolved).0 }
             catch { throw Self.failure("无法复制图片 " + source + "（" + resolved.path + "）：" + error.localizedDescription) }
+            originals.append((resolved,data))
             total += data.count
             guard total <= 100 * 1024 * 1024 else { throw Self.failure("一次另存为的本地图片总大小不能超过 100 MB。") }
             if fm.fileExists(atPath:destination.path) {
@@ -75,6 +77,10 @@ final class ImageTransfer {
                 guard fstat(fd,&identity) == 0 else { throw Self.failure("无法核对新附件标识，请核对：" + destination.path) }
                 createdFiles.append((destination,identity.st_dev,identity.st_ino,data))
                 try handle.write(contentsOf:data); try handle.close()
+            }
+            for (file,expected) in originals {
+                guard file.resolvingSymlinksInPath().standardizedFileURL.path == file.path,
+                      (try? ImageAssets.inspect(file).0) == expected else { throw Self.failure("原附件在提交前变化，已停止保存：" + file.path) }
             }
             for (file,expected) in reused + entries {
                 guard file.resolvingSymlinksInPath().standardizedFileURL.path == file.path,

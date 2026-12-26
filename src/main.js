@@ -152,6 +152,32 @@ crepe.editor.use(referenceDefinition).use(referenceLink).use(referenceImages);
 await crepe.create();
 const moveParser = crepe.editor.action(ctx => ctx.get(remarkCtx)().use(moveReferenceOffsets));
 const parseMoveSource = text => moveParser.parse(text);
+function attachmentInventory(text, path) {
+  return planMoveReferences(text, parseMoveSource, {
+    oldDocPath: path, newDocPath: path, movedFrom: path, movedTo: path, attachment: true
+  });
+}
+
+// Read the live buffer, including uncheckpointed edits. Only the final check
+// holds input while the other windows are inspected and the rename commits.
+let attachmentHold;
+window.__nativeAttachmentSnapshot = (base, token, hold) => {
+  if (token !== imageToken || busy || loading || composing || editorView().composing || importing ||
+      document.body.inert || inlineDraft || document.querySelector('dialog[open]')) return null;
+  const { paths } = attachmentInventory(raw, base);
+  if (hold) {
+    attachmentHold = { hold, focus: document.activeElement };
+    document.body.inert = true;
+  }
+  return paths;
+};
+window.__nativeReleaseAttachment = hold => {
+  if (!attachmentHold || attachmentHold.hold !== hold) return;
+  const { focus } = attachmentHold;
+  attachmentHold = undefined;
+  document.body.inert = false;
+  if (focus?.isConnected) focus.focus({ preventScroll: true });
+};
 const parseInlineSource = text => parseShorthands(parseInlineStyles(parseMoveSource(text)), text, syntax);
 
 window.__nativePlanDocumentMove = ({ text, from, to, fromCanonical, toCanonical, sources, token }) => {
@@ -163,12 +189,12 @@ window.__nativePlanDocumentMove = ({ text, from, to, fromCanonical, toCanonical,
     movedFrom: fromCanonical ?? from, movedTo: toCanonical ?? to, copiedSources: sources
   });
 };
-window.__nativePlanMoveReferences = (documents, movedFrom, movedTo, directory) => {
+window.__nativePlanMoveReferences = (documents, movedFrom, movedTo, directory, attachment = false) => {
   if (!busy || composing || !document.body.inert) throw Error('当前文件操作状态已变化，请重新规划');
   let size = 0;
   return documents.map(({ text, oldDocPath, newDocPath }) => {
     let plan;
-    try { plan = planMoveReferences(text, parseMoveSource, { oldDocPath, newDocPath, movedFrom, movedTo, directory }); }
+    try { plan = planMoveReferences(text, parseMoveSource, { oldDocPath, newDocPath, movedFrom, movedTo, directory, attachment }); }
     catch (error) { throw Error(oldDocPath + ' · ' + error.message); }
     size += plan.text.length;
     for (const warning of plan.warnings) size += warning.length;
@@ -710,7 +736,7 @@ async function action(kind, file) {
   if ($('preferences').open && !['preferences', 'closePreferences', 'resetPreferences'].includes(kind)) return;
   if (importing) { $('status').textContent = '图片正在导入，请稍后再操作'; return; }
   if (busy) return;
-  if (composing && (kind.startsWith('palette-') || kind.startsWith('zoom') || ['theme','themeSystem','focus','importTheme','exportTheme'].includes(kind) || kind.startsWith('extension') || kind.startsWith('format') || ['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','attachmentFolder','documentHistory','replaceWorkspace','imageSize','copyPlain','copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'duplicate', 'importDocument', 'html', 'htmlPlain', 'odt', 'rtf', 'epub', 'png', 'docx', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
+  if (composing && (kind.startsWith('palette-') || kind.startsWith('zoom') || ['theme','themeSystem','focus','importTheme','exportTheme'].includes(kind) || kind.startsWith('extension') || kind.startsWith('format') || ['manageAttachments','moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','attachmentFolder','documentHistory','replaceWorkspace','imageSize','copyPlain','copyMarkdown', 'pastePlain','source', 'goToLine', 'new', 'open', 'save', 'saveAs', 'duplicate', 'importDocument', 'html', 'htmlPlain', 'odt', 'rtf', 'epub', 'png', 'docx', 'pdf', 'print', 'image', 'find', 'findNext', 'findPrevious', 'replace', 'replaceOne', 'replaceAll', 'rename', 'reload', 'workspaceSearch', 'openSearch', 'preferences', 'typewriter', 'frontMatter', 'createDocument', 'createFolder', 'openRecent'].includes(kind))) {
     $('status').textContent = '请先完成当前输入法候选字，再执行操作'; return;
   }
   if (['quickOpen','locateSearch','locateHeading','editLink','openLink','copyLink'].includes(kind) && (loading || composing)) return;
@@ -729,9 +755,15 @@ async function action(kind, file) {
       } else locateHeading(file.fragment);
     }
     else if (kind === 'source') await toggleSource();
-    else if (['moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','documentHistory'].includes(kind)) {
+    else if (['manageAttachments','moveDocument','trashDocument','moveFolder','renameFolder','trashFolder','documentHistory'].includes(kind)) {
       if (raw !== saved) { $('status').textContent = '请先保存当前修改，再执行文件操作'; return; }
-      const plan = kind === 'moveDocument' ? imageTransferPlan(raw, text => crepe.editor.action(ctx => ctx.get(remarkCtx).parse(text))) : undefined;
+      let plan;
+      if (kind === 'moveDocument') plan = imageTransferPlan(raw, text => crepe.editor.action(ctx => ctx.get(remarkCtx).parse(text)));
+      if (kind === 'manageAttachments') {
+        if (!currentPath) throw Error('请先保存文档并打开所在工作空间');
+        const { paths, warnings } = attachmentInventory(raw, currentPath);
+        plan = { paths, warnings, token: imageToken, text: raw };
+      }
       const doc = await api[kind](plan);
       if (doc) { if (typeof doc.text === 'string') await load(doc); await fileTree.refresh(true); if (doc.operationStatus) $('status').textContent = doc.operationStatus; }
     }
