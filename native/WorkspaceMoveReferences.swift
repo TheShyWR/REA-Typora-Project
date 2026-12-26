@@ -255,8 +255,9 @@ struct WorkspaceMoveReferences {
         for old in oldChanged { try checkTarget(old) }
         for entry in plan.entries { try checkTarget(entry.url) }
     }
-    func apply(recoveryDirectory:URL, checkTarget:(URL)throws->Void) throws -> [String] {
-        try plan.apply(historyRoot:recoveryDirectory,checkTarget:checkTarget)
+    func apply(recoveryDirectory:URL, verifyForward: (_ final:Bool) throws -> Void = { _ in },
+               checkTarget:(URL)throws->Void) throws -> [String] {
+        try WorkspaceBatchJournal(recoveryDirectory:recoveryDirectory).apply(plan,verifyForward:verifyForward,checkTarget:checkTarget)
     }
     func expectedBytes(at newURL:URL) -> Data? { outputBytes[newURL.path] }
 }

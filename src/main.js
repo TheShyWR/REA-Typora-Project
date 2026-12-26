@@ -152,6 +152,32 @@ crepe.editor.use(referenceDefinition).use(referenceLink).use(referenceImages);
 await crepe.create();
 const moveParser = crepe.editor.action(ctx => ctx.get(remarkCtx)().use(moveReferenceOffsets));
 const parseMoveSource = text => moveParser.parse(text);
+function attachmentInventory(text, path) {
+  return planMoveReferences(text, parseMoveSource, {
+    oldDocPath: path, newDocPath: path, movedFrom: path, movedTo: path, attachment: true
+  });
+}
+
+// Read the live buffer, including uncheckpointed edits. Only the final check
+// holds input while the other windows are inspected and the rename commits.
+let attachmentHold;
+window.__nativeAttachmentSnapshot = (base, token, hold) => {
+  if (token !== imageToken || busy || loading || composing || editorView().composing || importing ||
+      document.body.inert || inlineDraft || document.querySelector('dialog[open]')) return null;
+  const { paths } = attachmentInventory(raw, base);
+  if (hold) {
+    attachmentHold = { hold, focus: document.activeElement };
+    document.body.inert = true;
+  }
+  return paths;
+};
+window.__nativeReleaseAttachment = hold => {
+  if (!attachmentHold || attachmentHold.hold !== hold) return;
+  const { focus } = attachmentHold;
+  attachmentHold = undefined;
+  document.body.inert = false;
+  if (focus?.isConnected) focus.focus({ preventScroll: true });
+};
 const parseInlineSource = text => parseShorthands(parseInlineStyles(parseMoveSource(text)), text, syntax);
 
 window.__nativePlanDocumentMove = ({ text, from, to, fromCanonical, toCanonical, sources, token }) => {
@@ -735,9 +761,7 @@ async function action(kind, file) {
       if (kind === 'moveDocument') plan = imageTransferPlan(raw, text => crepe.editor.action(ctx => ctx.get(remarkCtx).parse(text)));
       if (kind === 'manageAttachments') {
         if (!currentPath) throw Error('请先保存文档并打开所在工作空间');
-        const { paths, warnings } = planMoveReferences(raw, parseMoveSource, {
-          oldDocPath: currentPath, newDocPath: currentPath, movedFrom: currentPath, movedTo: currentPath, attachment: true
-        });
+        const { paths, warnings } = attachmentInventory(raw, currentPath);
         plan = { paths, warnings, token: imageToken, text: raw };
       }
       const doc = await api[kind](plan);

@@ -101,7 +101,13 @@ struct AttachmentChange {
             guard current.parent == target.parent, current.identity == expected.identity, current.digest == expected.digest else {
                 throw ImageAssets.failure("目标附件已变化，未更新引用。")
             }
-            _ = try repairs.apply(recoveryDirectory:recovery,checkTarget:check)
+            _ = try repairs.apply(recoveryDirectory:recovery,verifyForward:{ final in
+                let live = try LocalAttachment(root:root,relative:to,read:final)
+                guard live.parent == current.parent, live.identity == current.identity,
+                      live.modified == current.modified, !final || live.digest == current.digest else {
+                    throw ImageAssets.failure("写入期间目标附件已变化，请核对：" + target.url.path)
+                }
+            },checkTarget:check)
         } catch {
             let status = move ? "已移动附件至 " + target.url.path : "附件位置未改变"
             throw ImageAssets.failure(status + "，引用更新未完成。\n" + error.localizedDescription)
@@ -112,6 +118,32 @@ struct AttachmentChange {
 import Cocoa
 
 extension EditorWindow {
+    @MainActor private func checkAttachmentWindows(_ change: AttachmentChange, hold: String) async throws {
+        guard change.move else { return }
+        let windows = owner.editors.filter { $0 !== self }
+        let tokens = windows.map { $0.images.token }
+        for (editor, token) in zip(windows,tokens) {
+            let title = editor.window.title
+            let unavailable = ImageAssets.failure("请先完成其他窗口的输入或文件操作，再移动附件：" + title)
+            guard editor.ready, !editor.starting, editor.pending == nil else { throw unavailable }
+            guard let base = editor.store.imageBase else { continue }
+            let response = try await editor.requestMovePlan("window.__nativeAttachmentSnapshot(base, token, hold)",
+                arguments:["base":base.path,"token":token,"hold":hold])
+            guard let values = response as? [[String:Any]] else { throw unavailable }
+            for value in values {
+                let path = try MoveReferencePathCheck(value)
+                if path.oldTarget.caseInsensitiveCompare(change.source.url.path) == .orderedSame ||
+                    path.oldTarget.caseInsensitiveCompare(change.target.url.path) == .orderedSame {
+                    throw ImageAssets.failure("其他窗口引用了原附件或目标路径，请先处理并关闭相关文稿或副本：" + title + "\n" + path.oldTraversal)
+                }
+            }
+        }
+        let latest = owner.editors.filter { $0 !== self }
+        guard windows.elementsEqual(latest,by:{ $0 === $1 }), tokens == latest.map({ $0.images.token }) else {
+            throw ImageAssets.failure("预览期间其他窗口发生变化，请重新操作。")
+        }
+    }
+
     @MainActor func manageAttachments(_ plan: [String:Any]) async throws -> [String:String]? {
         guard let root = workspace.root, let doc = current, let baseline = store.baseline,
               doc.pathComponents.starts(with:root.pathComponents), let token = plan["token"] as? String,
@@ -156,6 +188,7 @@ extension EditorWindow {
         guard items[index].identity == change.source.identity, items[index].modified == change.source.modified, items[index].parent == change.source.parent else { throw ImageAssets.failure("附件清单已变化，请重新打开。") }
         let source = change.source.url, target = change.target.url
         let repairs = try await prepareWorkspaceMoveReferences(root:root,source:source,target:target,directory:false,attachment:true)
+        try await checkAttachmentWindows(change,hold:"")
         try validate()
         guard let updated = repairs.expectedBytes(at:doc) else { throw ImageAssets.failure("未找到当前文稿的有效引用，请重新核对。") }
         try change.validateTarget(repairs)
@@ -172,6 +205,14 @@ extension EditorWindow {
         scroll.documentView = preview; confirm.accessoryView = scroll
         confirm.addButton(withTitle:"取消"); confirm.addButton(withTitle:move ? "移动并更新" : "重新关联")
         guard confirm.runModal() == .alertSecondButtonReturn else { return nil }
+        let hold = UUID().uuidString
+        let others = owner.editors.filter { $0 !== self && move }
+        defer {
+            for editor in others {
+                editor.web?.evaluateJavaScript("window.__nativeReleaseAttachment?.(\(json(hold)))")
+            }
+        }
+        try await checkAttachmentWindows(change,hold:hold)
         try validate()
         do {
             try change.commit(repairs,recovery:store.recoveryDirectory) { try self.owner.checkTarget($0,except:self) }
